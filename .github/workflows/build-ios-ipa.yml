@@ -12,9 +12,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version (vd: 1.0.0)"
+        description: "Version (vd: 1.0.1)"
         required: false
-        default: "1.0.0"
+        default: "1.0.1"
       publish_release:
         description: "Tự tạo GitHub Release & cập nhật SideStore/AltStore source"
         type: boolean
@@ -90,6 +90,7 @@ jobs:
           test -d Payload/NullAd.app/PlugIns/NullAdSafariExtension.appex
           test -f Payload/NullAd.app/PlugIns/NullAdSafariExtension.appex/manifest.json
           test -f Payload/NullAd.app/PlugIns/NullAdSafariExtension.appex/rules.json
+          test -f Payload/NullAd.app/PlugIns/NullAdSafariExtension.appex/background.js
           test -f Payload/NullAd.app/PlugIns/NullAdSafariExtension.appex/youtube_main.js
           test -f Payload/NullAd.app/PlugIns/NullAdSafariExtension.appex/icons/icon48.png
 

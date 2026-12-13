@@ -6,12 +6,18 @@ struct ContentView: View {
     @StateObject private var dnsServer = DNSProfileServer()
     @StateObject private var updater = UpdateService()
 
-    @State private var selectedProvider: DNSProvider = .adguard
+    @State private var selectedProviderId: String = "adguard"
     @State private var nextDnsId: String = UserDefaults.standard.string(forKey: "nullad_nextdns_id") ?? ""
     @State private var statusBanner: String = ""
     @State private var selectedTab: Int = 0
 
     @Environment(\.openURL) private var openURL
+
+    private var selectedProvider: DNSProviderItem {
+        updater.dnsProviders.first(where: { $0.id == selectedProviderId })
+            ?? updater.dnsProviders.first
+            ?? DNSProviderItem.defaults[0]
+    }
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -35,6 +41,9 @@ struct ContentView: View {
         }
         .tint(.white)
         .background(Color(red: 0.035, green: 0.035, blue: 0.043))
+        .task {
+            await updater.syncOTA(silent: true)
+        }
     }
 
     private var overviewTab: some View {
@@ -56,14 +65,14 @@ struct ContentView: View {
                                 Text("NULLAD iOS")
                                     .font(.system(size: 18, weight: .heavy))
                                     .tracking(1.2)
-                                Text("Safari Extension + DNS • v\(updater.currentVersion) • by Tran Thanh Dat")
+                                Text("v\(updater.currentVersion) • OTA \(updater.otaVersion) • by Tran Thanh Dat")
                                     .font(.caption)
                                     .foregroundColor(.gray)
                             }
                             Spacer()
                         }
 
-                        Text("Ứng dụng chặn sạch quảng cáo YouTube trên Safari (kèm phát nền khi tắt màn hình), Google Ads & Spotify Web — hoạt động độc lập cả Wi-Fi lẫn 4G/5G. Phát triển by Tran Thanh Dat.")
+                        Text("Ứng dụng chặn sạch quảng cáo YouTube trên Safari (kèm phát nền khi tắt màn hình), Google Ads & Spotify Web — tự động cập nhật bộ lọc ngầm từ GitHub. Phát triển by Tran Thanh Dat.")
                             .font(.footnote)
                             .foregroundColor(Color(white: 0.72))
                             .fixedSize(horizontal: false, vertical: true)
@@ -80,7 +89,7 @@ struct ContentView: View {
                         stepRow("1", "Mở Cài đặt iPhone → Ứng dụng → Safari → Phần mở rộng (Extensions).")
                         stepRow("2", "Chọn NullAd → bật Cho phép phần mở rộng.")
                         stepRow("3", "Trong mục Quyền (Permissions), chọn Luôn cho phép (Allow) với mọi trang web.")
-                        stepRow("4", "Mở youtube.com trên Safari — tự động chặn quảng cáo video, banner và cho phát nền.")
+                        stepRow("4", "Mở youtube.com trên Safari — tự động chặn quảng cáo video, banner, cho phát nền và tự tải luật OTA ngầm.")
 
                         Button {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -145,16 +154,16 @@ struct ContentView: View {
                             .font(.caption.bold())
                             .foregroundColor(.gray)
 
-                        ForEach(DNSProvider.allCases) { item in
+                        ForEach(updater.dnsProviders) { item in
                             Button {
-                                selectedProvider = item
+                                selectedProviderId = item.id
                             } label: {
                                 HStack(alignment: .top, spacing: 12) {
-                                    Image(systemName: selectedProvider == item ? "checkmark.circle.fill" : "circle")
-                                        .foregroundColor(selectedProvider == item ? .white : .gray)
+                                    Image(systemName: selectedProvider.id == item.id ? "checkmark.circle.fill" : "circle")
+                                        .foregroundColor(selectedProvider.id == item.id ? .white : .gray)
                                         .padding(.top, 2)
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(item.rawValue)
+                                        Text(item.name)
                                             .font(.subheadline.bold())
                                             .foregroundColor(.white)
                                             .multilineTextAlignment(.leading)
@@ -166,16 +175,16 @@ struct ContentView: View {
                                     Spacer()
                                 }
                                 .padding(12)
-                                .background(selectedProvider == item ? Color(white: 0.14) : Color(white: 0.08))
+                                .background(selectedProvider.id == item.id ? Color(white: 0.14) : Color(white: 0.08))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 10)
-                                        .stroke(selectedProvider == item ? Color.white.opacity(0.6) : Color(white: 0.18), lineWidth: 1)
+                                        .stroke(selectedProvider.id == item.id ? Color.white.opacity(0.6) : Color(white: 0.18), lineWidth: 1)
                                 )
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
                             }
                         }
 
-                        if selectedProvider == .nextdns {
+                        if selectedProvider.isNextDNS {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("NextDNS Configuration ID (vd: a1b2c3)")
                                     .font(.caption)
@@ -247,17 +256,57 @@ struct ContentView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    // Silent OTA Card (Zero IPA reinstall!)
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("CẬP NHẬT TỰ ĐỘNG QUA GITHUB + SIDESTORE")
+                        Text("CẬP NHẬT NGẦM OTA (KHÔNG CẦN TẢI LẠI IPA)")
                             .font(.caption.bold())
                             .foregroundColor(.gray)
 
-                        Text("Phiên bản hiện tại: v\(updater.currentVersion)")
+                        Text("Bộ lọc OTA hiện tại: \(updater.otaVersion)")
                             .font(.headline)
                             .foregroundColor(.white)
 
+                        Text("Mỗi khi bạn sửa thư mục ota/ và git push lên nhánh main, cả App iOS lẫn Safari Extension tự kéo luật chặn YouTube/Google/Spotify/DNS mới về ngầm.")
+                            .font(.caption)
+                            .foregroundColor(Color(white: 0.7))
+
+                        Button {
+                            Task { await updater.syncOTA(silent: false) }
+                        } label: {
+                            HStack {
+                                if updater.isSyncingOTA {
+                                    ProgressView().tint(.black)
+                                }
+                                Text(updater.isSyncingOTA ? "Đang đồng bộ OTA..." : "Đồng bộ bộ lọc OTA ngay")
+                                    .font(.subheadline.bold())
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(.white)
+                            .foregroundColor(.black)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+                        .disabled(updater.isSyncingOTA)
+
+                        Text(updater.otaStatus)
+                            .font(.caption)
+                            .foregroundColor(Color(red: 0.53, green: 0.94, blue: 0.67))
+                    }
+                    .padding(16)
+                    .background(cardBg)
+
+                    // App IPA Release Checker
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("CẬP NHẬT PHIÊN BẢN APP (.IPA)")
+                            .font(.caption.bold())
+                            .foregroundColor(.gray)
+
+                        Text("Phiên bản App: v\(updater.currentVersion)")
+                            .font(.subheadline.bold())
+                            .foregroundColor(.white)
+
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("GitHub Repository (vd: ten-ban/nullad)")
+                            Text("GitHub Repository (vd: tobidt912/nulladd)")
                                 .font(.caption)
                                 .foregroundColor(.gray)
                             TextField("owner/repo", text: $updater.repoSlug)
@@ -273,15 +322,19 @@ struct ContentView: View {
                         } label: {
                             HStack {
                                 if updater.isChecking {
-                                    ProgressView().tint(.black)
+                                    ProgressView().tint(.white)
                                 }
-                                Text(updater.isChecking ? "Đang kiểm tra..." : "Kiểm tra bản mới trên GitHub")
+                                Text(updater.isChecking ? "Đang kiểm tra..." : "Kiểm tra Release IPA trên GitHub")
                                     .font(.subheadline.bold())
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(.white)
-                            .foregroundColor(.black)
+                            .padding(.vertical, 11)
+                            .background(Color(white: 0.16))
+                            .foregroundColor(.white)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(Color(white: 0.25), lineWidth: 1)
+                            )
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                         }
                         .disabled(updater.isChecking)
@@ -298,47 +351,9 @@ struct ContentView: View {
                                     .font(.subheadline.bold())
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 11)
-                                    .background(Color(white: 0.18))
-                                    .foregroundColor(.white)
+                                    .background(.white)
+                                    .foregroundColor(.black)
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                            }
-                        }
-                    }
-                    .padding(16)
-                    .background(cardBg)
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("SIDESTORE / ALTSTORE SOURCE URL")
-                            .font(.caption.bold())
-                            .foregroundColor(.gray)
-
-                        Text("Thêm link dưới vào mục Sources trong SideStore/AltStore 1 lần duy nhất. Mỗi lần GitHub Actions build tag mới, app sẽ tự báo nút Update ngay trên iPhone qua Wi-Fi.")
-                            .font(.caption)
-                            .foregroundColor(Color(white: 0.7))
-
-                        let src = updater.sideStoreSourceURL.isEmpty
-                            ? "https://raw.githubusercontent.com/<owner>/<repo>/main/altstore-source.json"
-                            : updater.sideStoreSourceURL
-
-                        Text(src)
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundColor(.white)
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color(white: 0.07))
-                            .cornerRadius(8)
-
-                        if !updater.sideStoreSourceURL.isEmpty {
-                            Button {
-                                UIPasteboard.general.string = updater.sideStoreSourceURL
-                            } label: {
-                                Text("Copy Source URL cho SideStore")
-                                    .font(.caption.bold())
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
-                                    .background(Color(white: 0.16))
-                                    .foregroundColor(.white)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
                             }
                         }
                     }

@@ -1,0 +1,22 @@
+{
+  "version": "1.0.0",
+  "updatedAt": "2026-12-13",
+  "rules": [
+    { "id": 1001, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||google-analytics.com^" } },
+    { "id": 1002, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||analytics.google.com^" } },
+    { "id": 1003, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||googletagservices.com^" } },
+    { "id": 1004, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||ads.tiktok.com^" } },
+    { "id": 1005, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||analytics.tiktok.com^" } },
+    { "id": 1006, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||bat.bing.com^" } },
+    { "id": 1007, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||scorecardresearch.com^" } },
+    { "id": 1008, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||moatads.com^" } },
+    { "id": 1009, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||pubmatic.com^" } },
+    { "id": 1010, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||rubiconproject.com^" } },
+    { "id": 1011, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||openx.net^" } },
+    { "id": 1012, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||adsrvr.org^" } },
+    { "id": 1013, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||exoclick.com^" } },
+    { "id": 1014, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||popcash.net^" } },
+    { "id": 1015, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||ambientdsp.com^" } },
+    { "id": 1016, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||ads.youtube.com^" } }
+  ]
+}

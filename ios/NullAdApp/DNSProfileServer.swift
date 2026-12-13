@@ -2,42 +2,63 @@
 import Foundation
 import Network
 
-enum DNSProvider: String, CaseIterable, Identifiable {
-    case adguard = "AdGuard DNS (Chặn QC + Tracker)"
-    case mullvad = "Mullvad Adblock DNS (Siêu sạch)"
-    case controld = "ControlD Free Ads & Trackers"
-    case nextdns = "NextDNS Riêng (Nhập Profile ID)"
+struct DNSProviderItem: Codable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let subtitle: String
+    let dohURL: String
+    let serverAddresses: [String]
+    let isNextDNS: Bool
 
-    var id: String { rawValue }
-
-    var subtitle: String {
-        switch self {
-        case .adguard: return "dns.adguard-dns.com • Miễn phí, nhanh, chặn Google Ads & banner app"
-        case .mullvad: return "adblock.dns.mullvad.net • Không log, nhẹ, chặn tracker mạnh"
-        case .controld: return "p2.freedns.controld.com • Chặn quảng cáo + tracking toàn máy"
-        case .nextdns: return "Dùng cấu hình NextDNS cá nhân của bạn (tùy biến blocklist)"
-        }
-    }
-
-    func dohURL(nextDnsId: String) -> String {
-        switch self {
-        case .adguard: return "https://dns.adguard-dns.com/dns-query"
-        case .mullvad: return "https://adblock.dns.mullvad.net/dns-query"
-        case .controld: return "https://freedns.controld.com/p2"
-        case .nextdns:
+    func resolvedDoHURL(nextDnsId: String) -> String {
+        if isNextDNS {
             let clean = nextDnsId.trimmingCharacters(in: .whitespacesAndNewlines)
-            return "https://dns.nextdns.io/\(clean.isEmpty ? "000000" : clean)"
+            let base = dohURL.hasSuffix("/") ? dohURL : "\(dohURL)/"
+            return "\(base)\(clean.isEmpty ? "000000" : clean)"
         }
+        return dohURL
     }
 
-    func serverAddresses() -> [String] {
-        switch self {
-        case .adguard: return ["94.140.14.14", "94.140.15.15"]
-        case .mullvad: return ["194.242.2.3"]
-        case .controld: return ["76.76.2.2", "76.76.10.2"]
-        case .nextdns: return ["45.90.28.0", "45.90.30.0"]
-        }
-    }
+    static let defaults: [DNSProviderItem] = [
+        DNSProviderItem(
+            id: "adguard",
+            name: "AdGuard DNS (Chặn QC + Tracker)",
+            subtitle: "dns.adguard-dns.com • Miễn phí, nhanh, chặn Google Ads & banner app",
+            dohURL: "https://dns.adguard-dns.com/dns-query",
+            serverAddresses: ["94.140.14.14", "94.140.15.15"],
+            isNextDNS: false
+        ),
+        DNSProviderItem(
+            id: "mullvad",
+            name: "Mullvad Adblock DNS (Siêu sạch)",
+            subtitle: "adblock.dns.mullvad.net • Không log, nhẹ, chặn tracker mạnh",
+            dohURL: "https://adblock.dns.mullvad.net/dns-query",
+            serverAddresses: ["194.242.2.3"],
+            isNextDNS: false
+        ),
+        DNSProviderItem(
+            id: "controld",
+            name: "ControlD Free Ads & Trackers",
+            subtitle: "p2.freedns.controld.com • Chặn quảng cáo + tracking toàn máy",
+            dohURL: "https://freedns.controld.com/p2",
+            serverAddresses: ["76.76.2.2", "76.76.10.2"],
+            isNextDNS: false
+        ),
+        DNSProviderItem(
+            id: "nextdns",
+            name: "NextDNS Riêng (Nhập Profile ID)",
+            subtitle: "Dùng cấu hình NextDNS cá nhân của bạn (tùy biến blocklist)",
+            dohURL: "https://dns.nextdns.io/",
+            serverAddresses: ["45.90.28.0", "45.90.30.0"],
+            isNextDNS: true
+        ),
+    ]
+}
+
+struct OTADNSManifest: Codable {
+    let version: String
+    let updatedAt: String?
+    let providers: [DNSProviderItem]
 }
 
 /// Lightweight local HTTP server on 127.0.0.1 that serves a valid iOS `.mobileconfig`
@@ -49,7 +70,7 @@ final class DNSProfileServer: ObservableObject {
     private var currentProfileData: Data = Data()
     private var activePort: UInt16 = 0
 
-    func prepareAndGetInstallURL(provider: DNSProvider, nextDnsId: String) -> URL? {
+    func prepareAndGetInstallURL(provider: DNSProviderItem, nextDnsId: String) -> URL? {
         let xml = buildMobileConfigXML(provider: provider, nextDnsId: nextDnsId)
         guard let data = xml.data(using: .utf8) else { return nil }
         currentProfileData = data
@@ -130,10 +151,10 @@ final class DNSProfileServer: ObservableObject {
         }
     }
 
-    private func buildMobileConfigXML(provider: DNSProvider, nextDnsId: String) -> String {
-        let doh = escapeXML(provider.dohURL(nextDnsId: nextDnsId))
-        let displayName = escapeXML("NullAd DNS — \(provider.rawValue)")
-        let ipsXML = provider.serverAddresses()
+    private func buildMobileConfigXML(provider: DNSProviderItem, nextDnsId: String) -> String {
+        let doh = escapeXML(provider.resolvedDoHURL(nextDnsId: nextDnsId))
+        let displayName = escapeXML("NullAd DNS — \(provider.name)")
+        let ipsXML = provider.serverAddresses
             .map { "                <string>\(escapeXML($0))</string>" }
             .joined(separator: "\n")
 

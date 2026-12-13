@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "NullAd Companion",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Tran Thanh Dat",
-  "description": "Chặn quảng cáo Google Ads, YouTube & Spotify Web — by Tran Thanh Dat.",
+  "description": "Chặn quảng cáo Google Ads, YouTube & Spotify Web (kèm OTA ngầm từ GitHub) — by Tran Thanh Dat.",
   "permissions": [
     "declarativeNetRequest",
     "storage"
@@ -13,8 +13,12 @@
     "*://open.spotify.com/*",
     "*://*.doubleclick.net/*",
     "*://*.googlesyndication.com/*",
-    "*://*.googleadservices.com/*"
+    "*://*.googleadservices.com/*",
+    "https://raw.githubusercontent.com/tobidt912/nulladd/*"
   ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "declarative_net_request": {
     "rule_resources": [
       {

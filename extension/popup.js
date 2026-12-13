@@ -4,6 +4,8 @@ const DEFAULTS = {
   youtubeEnabled: true,
   spotifyEnabled: true,
   blockedCount: 0,
+  otaVersion: "builtin",
+  otaRuleCount: 0,
 };
 
 const elEnabled = document.getElementById("enabled");
@@ -12,6 +14,12 @@ const elSp = document.getElementById("spotifyEnabled");
 const elCount = document.getElementById("blockedCount");
 const elBadge = document.getElementById("statusBadge");
 const elReset = document.getElementById("resetBtn");
+const elOta = document.getElementById("otaMeta");
+const elSyncOta = document.getElementById("syncOtaBtn");
+
+function renderOta(ver, rules) {
+  elOta.textContent = !ver || ver === "builtin" ? "OTA: sẵn có" : `OTA v${ver} (+${rules || 0} luật)`;
+}
 
 function updateBadge(isOn) {
   elBadge.textContent = isOn ? "ACTIVE" : "PAUSED";
@@ -33,6 +41,7 @@ chrome.storage.local.get(DEFAULTS, (res) => {
   elSp.checked = res.spotifyEnabled;
   elCount.textContent = (res.blockedCount || 0).toLocaleString("vi-VN");
   updateBadge(res.enabled);
+  renderOta(res.otaVersion, res.otaRuleCount);
 });
 
 elEnabled.addEventListener("change", () => {
@@ -53,4 +62,15 @@ elSp.addEventListener("change", () => {
 elReset.addEventListener("click", () => {
   chrome.storage.local.set({ blockedCount: 0 });
   elCount.textContent = "0";
+});
+
+elSyncOta.addEventListener("click", () => {
+  elSyncOta.disabled = true;
+  elSyncOta.textContent = "Đang tải...";
+  chrome.runtime.sendMessage({ type: "NULLAD_FORCE_SYNC_OTA" }, (res) => {
+    elSyncOta.disabled = false;
+    elSyncOta.textContent = "Cập nhật OTA";
+    if (res && res.ok) renderOta(res.version, res.rules);
+    else elOta.textContent = "Lỗi mạng OTA";
+  });
 });

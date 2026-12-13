@@ -25,6 +25,11 @@ struct GitHubAsset: Decodable {
     }
 }
 
+struct OTAConfigMeta: Decodable {
+    let version: String
+    let updatedAt: String?
+}
+
 @MainActor
 final class UpdateService: ObservableObject {
     @Published var repoSlug: String {
@@ -36,18 +41,78 @@ final class UpdateService: ObservableObject {
     @Published var isChecking: Bool = false
     @Published var hasNewVersion: Bool = false
 
+    // Silent OTA state (no IPA reinstall required)
+    @Published var dnsProviders: [DNSProviderItem] = DNSProviderItem.defaults
+    @Published var otaVersion: String = "builtin"
+    @Published var otaStatus: String = "Sẵn sàng đồng bộ ngầm từ GitHub"
+    @Published var isSyncingOTA: Bool = false
+
     var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.1"
     }
 
     init() {
         self.repoSlug = UserDefaults.standard.string(forKey: "nullad_github_repo") ?? "tobidt912/nulladd"
+        if let savedVer = UserDefaults.standard.string(forKey: "nullad_ota_ver") {
+            self.otaVersion = savedVer
+        }
+        if let cachedData = UserDefaults.standard.data(forKey: "nullad_ota_dns_json"),
+           let manifest = try? JSONDecoder().decode(OTADNSManifest.self, from: cachedData),
+           !manifest.providers.isEmpty {
+            self.dnsProviders = manifest.providers
+        }
     }
 
     var sideStoreSourceURL: String {
         let clean = repoSlug.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return "" }
         return "https://raw.githubusercontent.com/\(clean)/main/altstore-source.json"
+    }
+
+    func syncOTA(silent: Bool = false) async {
+        let clean = repoSlug.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.contains("/") else { return }
+
+        isSyncingOTA = true
+        defer { isSyncingOTA = false }
+
+        let stamp = Int(Date().timeIntervalSince1970 / 60)
+        var syncedVer = otaVersion
+
+        // 1. Sync OTA DNS providers list
+        if let dnsURL = URL(string: "https://raw.githubusercontent.com/\(clean)/main/ota/dns.json?t=\(stamp)") {
+            var req = URLRequest(url: dnsURL)
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            req.timeoutInterval = 12
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse, http.statusCode == 200,
+               let manifest = try? JSONDecoder().decode(OTADNSManifest.self, from: data),
+               !manifest.providers.isEmpty {
+                dnsProviders = manifest.providers
+                UserDefaults.standard.set(data, forKey: "nullad_ota_dns_json")
+                syncedVer = manifest.version
+            }
+        }
+
+        // 2. Sync OTA rules metadata
+        if let cfgURL = URL(string: "https://raw.githubusercontent.com/\(clean)/main/ota/config.json?t=\(stamp)") {
+            var req = URLRequest(url: cfgURL)
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            req.timeoutInterval = 12
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse, http.statusCode == 200,
+               let meta = try? JSONDecoder().decode(OTAConfigMeta.self, from: data) {
+                syncedVer = meta.version
+                UserDefaults.standard.set(syncedVer, forKey: "nullad_ota_ver")
+                otaVersion = syncedVer
+                otaStatus = "Đã đồng bộ OTA v\(syncedVer) ngầm từ GitHub (\(dnsProviders.count) máy chủ DNS)."
+                return
+            }
+        }
+
+        if !silent {
+            otaStatus = "Không kết nối được GitHub OTA — đang dùng bộ lọc lưu sẵn (v\(otaVersion))."
+        }
     }
 
     func checkForUpdates() async {
@@ -88,7 +153,7 @@ final class UpdateService: ObservableObject {
 
             if normalizedTag.compare(currentVersion, options: .numeric) == .orderedDescending {
                 hasNewVersion = true
-                statusMessage = "Có bản mới v\(normalizedTag) (hiện tại v\(currentVersion)). Mở SideStore/AltStore để Update hoặc tải IPA."
+                statusMessage = "Có bản mới v\(normalizedTag) (hiện tại v\(currentVersion)). Tải IPA hoặc bấm Update trên SideStore."
             } else {
                 hasNewVersion = false
                 statusMessage = "Đang ở bản mới nhất (v\(currentVersion))."

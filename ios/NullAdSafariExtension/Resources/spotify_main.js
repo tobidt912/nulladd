@@ -1,29 +1,36 @@
-// ios/NullAdSafariExtension/Resources/spotify_main.js (iOS Safari MAIN world)
+// ios/NullAdSafariExtension/Resources/spotify_main.js (iOS Safari MAIN world + Silent OTA)
 (function () {
   if (window.__nulladIosSpotify) return;
   window.__nulladIosSpotify = true;
 
   let active = true;
+  let blockPatterns = [
+    "/ads/",
+    "/ads/v",
+    "/ad-logic/",
+    "/gabo-receiver-service",
+    "adeventtracker.spotify.com",
+    "ads-fa.spotify.com",
+    "/sponsored",
+    "/hpto",
+    "/leaderboard",
+  ];
+
   window.addEventListener("message", (ev) => {
     if (ev.source === window && ev.data && ev.data.type === "NULLAD_CONFIG") {
       const p = ev.data.payload || {};
       active = Boolean(p.enabled !== false && p.spotifyEnabled !== false);
+      if (p.otaConfig && p.otaConfig.spotify && Array.isArray(p.otaConfig.spotify.blockPatterns)) {
+        blockPatterns = p.otaConfig.spotify.blockPatterns.filter((x) => typeof x === "string");
+      }
     }
   });
 
-  const BLOCK_RE = [
-    /\/ads\//i,
-    /\/ads\/v\d/i,
-    /\/ad-logic\//i,
-    /\/gabo-receiver-service/i,
-    /adeventtracker\.spotify\.com/i,
-    /ads-fa\.spotify\.com/i,
-    /\/sponsored/i,
-    /\/hpto/i,
-    /\/leaderboard/i,
-  ];
-
-  const isBlocked = (u) => typeof u === "string" && BLOCK_RE.some((r) => r.test(u));
+  const isBlocked = (u) => {
+    if (typeof u !== "string") return false;
+    const low = u.toLowerCase();
+    return blockPatterns.some((p) => low.includes(p.toLowerCase()));
+  };
 
   const origFetch = window.fetch;
   if (typeof origFetch === "function") {

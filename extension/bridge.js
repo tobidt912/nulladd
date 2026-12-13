@@ -1,21 +1,47 @@
-// extension/bridge.js (ISOLATED world)
+// extension/bridge.js (ISOLATED world + Silent OTA CSS/config relay)
 (function () {
   const DEFAULTS = {
     enabled: true,
     youtubeEnabled: true,
     spotifyEnabled: true,
     blockedCount: 0,
+    otaConfig: null,
   };
 
+  function injectOtaCss(cssText) {
+    if (!cssText || typeof cssText !== "string") return;
+    const apply = () => {
+      let el = document.getElementById("nullad-ota-css");
+      if (!el) {
+        el = document.createElement("style");
+        el.id = "nullad-ota-css";
+        (document.head || document.documentElement).appendChild(el);
+      }
+      if (el.textContent !== cssText) el.textContent = cssText;
+    };
+    if (document.documentElement) apply();
+    else document.addEventListener("DOMContentLoaded", apply, { once: true });
+  }
+
   function pushConfig(cfg) {
-    window.postMessage({ type: "NULLAD_CONFIG", payload: cfg }, "*");
+    const payload = cfg || DEFAULTS;
+    window.postMessage({ type: "NULLAD_CONFIG", payload }, "*");
+    if (payload.enabled !== false && payload.otaConfig && payload.otaConfig.cosmeticCss) {
+      injectOtaCss(payload.otaConfig.cosmeticCss);
+    }
   }
 
   chrome.storage.local.get(DEFAULTS, (res) => {
     pushConfig(res);
   });
 
-  chrome.storage.onChanged.addListener((changes, area) => {
+  try {
+    chrome.runtime.sendMessage({ type: "NULLAD_MAYBE_SYNC_OTA" }, () => {
+      void chrome.runtime.lastError;
+    });
+  } catch (_) {}
+
+  chrome.storage.onChanged.addListener((_, area) => {
     if (area !== "local") return;
     chrome.storage.local.get(DEFAULTS, (res) => {
       pushConfig(res);

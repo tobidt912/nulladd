@@ -4,10 +4,49 @@
   window.__nulladYtExt = true;
 
   let active = true;
+  let adUrlPatterns = [
+    "/pagead/",
+    "/ptracking",
+    "/api/stats/ads",
+    "/get_midroll_info",
+    "/pcs/activeview",
+  ];
+  let scrubEndpoints = [
+    "/youtubei/v1/player",
+    "/youtubei/v1/next",
+    "/youtubei/v1/browse",
+    "/youtubei/v1/search",
+    "/youtubei/v1/get_watch",
+    "/youtubei/v1/reel/reel_item_watch",
+  ];
+  let adDomSelector = [
+    "ytd-ad-slot-renderer",
+    "ytd-in-feed-ad-layout-renderer",
+    "ytd-promoted-sparkles-web-renderer",
+    "ytd-promoted-sparkles-text-search-renderer",
+    "ytd-promoted-video-renderer",
+    "ytd-compact-promoted-video-renderer",
+    "ytd-companion-slot-renderer",
+    "ytd-action-companion-ad-renderer",
+    "ytd-player-legacy-desktop-watch-ads-renderer",
+    "ytd-ads-engagement-panel-content-renderer",
+    'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"]',
+    "#player-ads",
+    "#masthead-ad",
+    "ytd-enforcement-message-view-model",
+  ].join(",");
+
   window.addEventListener("message", (ev) => {
     if (ev.source === window && ev.data && ev.data.type === "NULLAD_CONFIG") {
       const p = ev.data.payload || {};
       active = Boolean(p.enabled !== false && p.youtubeEnabled !== false);
+      const yt = p.otaConfig && p.otaConfig.youtube;
+      if (yt) {
+        if (Array.isArray(yt.adKeys)) yt.adKeys.forEach((k) => { if (typeof k === "string" && k) AD_KEYS.add(k); });
+        if (Array.isArray(yt.adUrlPatterns) && yt.adUrlPatterns.length) adUrlPatterns = yt.adUrlPatterns.filter((x) => typeof x === "string");
+        if (Array.isArray(yt.scrubEndpoints) && yt.scrubEndpoints.length) scrubEndpoints = yt.scrubEndpoints.filter((x) => typeof x === "string");
+        if (Array.isArray(yt.adDomSelectors) && yt.adDomSelectors.length) adDomSelector = yt.adDomSelectors.filter((x) => typeof x === "string").join(",");
+      }
     }
   });
 
@@ -135,36 +174,19 @@
   hookGlobalProperty("ytInitialPlayerResponse");
   hookGlobalProperty("ytInitialData");
 
-  const AD_URL_PATTERNS = [
-    "/pagead/",
-    "/ptracking",
-    "/api/stats/ads",
-    "/get_midroll_info",
-    "/pcs/activeview",
-  ];
-
-  const SCRUB_ENDPOINTS = [
-    "/youtubei/v1/player",
-    "/youtubei/v1/next",
-    "/youtubei/v1/browse",
-    "/youtubei/v1/search",
-    "/youtubei/v1/get_watch",
-    "/youtubei/v1/reel/reel_item_watch",
-  ];
-
   const origFetch = window.fetch;
   if (typeof origFetch === "function") {
     window.fetch = async function (input, init) {
       if (!active) return origFetch.apply(this, arguments);
       const url = typeof input === "string" ? input : (input && input.url) || "";
 
-      if (AD_URL_PATTERNS.some((p) => url.includes(p))) {
+      if (adUrlPatterns.some((p) => url.includes(p))) {
         notifyHit(1);
         return new Response("", { status: 204 });
       }
 
       const resp = await origFetch.apply(this, arguments);
-      if (SCRUB_ENDPOINTS.some((p) => url.includes(p))) {
+      if (scrubEndpoints.some((p) => url.includes(p))) {
         try {
           const ct = (resp.headers.get("content-type") || "").toLowerCase();
           if (ct.includes("json")) {
@@ -195,7 +217,7 @@
     return origXhrOpen.apply(this, arguments);
   };
   XMLHttpRequest.prototype.send = function () {
-    if (active && this.__nulladUrl && AD_URL_PATTERNS.some((p) => this.__nulladUrl.includes(p))) {
+    if (active && this.__nulladUrl && adUrlPatterns.some((p) => this.__nulladUrl.includes(p))) {
       notifyHit(1);
       try {
         Object.defineProperty(this, "status", { value: 204 });
@@ -205,7 +227,7 @@
       } catch (_) {}
       return;
     }
-    if (active && this.__nulladUrl && SCRUB_ENDPOINTS.some((p) => this.__nulladUrl.includes(p))) {
+    if (active && this.__nulladUrl && scrubEndpoints.some((p) => this.__nulladUrl.includes(p))) {
       this.addEventListener("readystatechange", function () {
         if (this.readyState === 4 && this.status === 200 && typeof this.responseText === "string") {
           try {
@@ -240,23 +262,6 @@
     }
     return parsed;
   };
-
-  const AD_DOM_SELECTOR = [
-    "ytd-ad-slot-renderer",
-    "ytd-in-feed-ad-layout-renderer",
-    "ytd-promoted-sparkles-web-renderer",
-    "ytd-promoted-sparkles-text-search-renderer",
-    "ytd-promoted-video-renderer",
-    "ytd-compact-promoted-video-renderer",
-    "ytd-companion-slot-renderer",
-    "ytd-action-companion-ad-renderer",
-    "ytd-player-legacy-desktop-watch-ads-renderer",
-    "ytd-ads-engagement-panel-content-renderer",
-    'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"]',
-    "#player-ads",
-    "#masthead-ad",
-    "ytd-enforcement-message-view-model",
-  ].join(",");
 
   // Fallback watchdog: auto-skip any server-side inserted ad & dismiss enforcement popups
   let savedMuted = null;
@@ -295,17 +300,21 @@
       savedMuted = null;
     }
 
-    document.querySelectorAll(AD_DOM_SELECTOR).forEach((el) => {
-      const dialog = el.closest("tp-yt-paper-dialog");
-      if (dialog) {
-        dialog.remove();
-        const backdrop = document.querySelector("tp-yt-iron-overlay-backdrop");
-        if (backdrop) backdrop.remove();
-        if (video && video.paused) video.play().catch(() => {});
-      } else {
-        el.remove();
-      }
-      notifyHit(1);
-    });
+    if (adDomSelector) {
+      try {
+        document.querySelectorAll(adDomSelector).forEach((el) => {
+          const dialog = el.closest("tp-yt-paper-dialog");
+          if (dialog) {
+            dialog.remove();
+            const backdrop = document.querySelector("tp-yt-iron-overlay-backdrop");
+            if (backdrop) backdrop.remove();
+            if (video && video.paused) video.play().catch(() => {});
+          } else {
+            el.remove();
+          }
+          notifyHit(1);
+        });
+      } catch (_) {}
+    }
   }, 250);
 })();

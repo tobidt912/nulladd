@@ -131,6 +131,7 @@ fn sync_bundled_extension() -> PathBuf {
     let text_files: &[(&str, &str)] = &[
         ("manifest.json", include_str!("../extension/manifest.json")),
         ("rules.json", include_str!("../extension/rules.json")),
+        ("background.js", include_str!("../extension/background.js")),
         ("bridge.js", include_str!("../extension/bridge.js")),
         ("youtube_main.js", include_str!("../extension/youtube_main.js")),
         ("spotify_main.js", include_str!("../extension/spotify_main.js")),

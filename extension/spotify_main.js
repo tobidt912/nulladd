@@ -4,10 +4,16 @@
   window.__nulladSpotifyExt = true;
 
   let active = true;
+  let extraPatterns = [];
   window.addEventListener("message", (ev) => {
     if (ev.source === window && ev.data && ev.data.type === "NULLAD_CONFIG") {
       const p = ev.data.payload || {};
       active = Boolean(p.enabled !== false && p.spotifyEnabled !== false);
+      if (p.otaConfig && p.otaConfig.spotify && Array.isArray(p.otaConfig.spotify.blockPatterns)) {
+        extraPatterns = p.otaConfig.spotify.blockPatterns
+          .filter((x) => typeof x === "string")
+          .map((x) => x.toLowerCase());
+      }
     }
   });
 
@@ -24,7 +30,10 @@
   ];
 
   function isBlocked(url) {
-    return typeof url === "string" && BLOCK_RE.some((r) => r.test(url));
+    if (typeof url !== "string") return false;
+    if (BLOCK_RE.some((r) => r.test(url))) return true;
+    const low = url.toLowerCase();
+    return extraPatterns.some((p) => low.includes(p));
   }
 
   function notifyHit() {
