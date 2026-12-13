@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NullAd iOS</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 290px;
+      background: #09090b;
+      color: #f4f4f5;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      padding: 16px;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #222;
+      margin-bottom: 14px;
+    }
+    .brand { font-weight: 800; font-size: 15px; letter-spacing: 0.08em; }
+    .badge { font-size: 10px; padding: 2px 8px; border: 1px solid #3f3f46; border-radius: 99px; color: #fff; }
+    .card {
+      background: #121216;
+      border: 1px solid #242429;
+      border-radius: 10px;
+      padding: 14px;
+      text-align: center;
+      margin-bottom: 14px;
+    }
+    .num { font-size: 28px; font-weight: 800; }
+    .sub { font-size: 11px; color: #888; margin-top: 4px; }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 2px;
+      border-bottom: 1px solid #18181c;
+      font-size: 13px;
+    }
+    .row:last-of-type { border-bottom: none; }
+    input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: #ffffff;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">NULLAD iOS</div>
+    <div class="badge" id="badge">ACTIVE</div>
+  </div>
+  <div class="card">
+    <div class="num" id="count">0</div>
+    <div class="sub">Quảng cáo đã chặn trên Safari</div>
+  </div>
+  <div class="row"><span>Chặn tổng (Google Ads)</span><input type="checkbox" id="enabled" /></div>
+  <div class="row"><span>Chặn YouTube Ads</span><input type="checkbox" id="youtubeEnabled" /></div>
+  <div class="row"><span>Phát nền YouTube (Background)</span><input type="checkbox" id="bgPlayEnabled" /></div>
+  <div class="row"><span>Chặn Spotify Web Ads</span><input type="checkbox" id="spotifyEnabled" /></div>
+  <div style="margin-top:12px;text-align:center;font-size:11px;color:#71717a;">NullAd iOS • by Tran Thanh Dat</div>
+  <script src="popup.js"></script>
+</body>
+</html>

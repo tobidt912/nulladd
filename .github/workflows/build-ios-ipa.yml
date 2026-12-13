@@ -1,0 +1,172 @@
+name: Build iOS IPA (NullAd)
+
+on:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - main
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios-ipa.yml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version (vd: 1.0.0)"
+        required: false
+        default: "1.0.0"
+      publish_release:
+        description: "Tự tạo GitHub Release & cập nhật SideStore/AltStore source"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version & tag
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            VERSION="${TAG#v}"
+            PUBLISH="true"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            VERSION="${{ github.event.inputs.version }}"
+            VERSION="${VERSION:-1.0.${GITHUB_RUN_NUMBER}}"
+            TAG="v${VERSION}"
+            PUBLISH="${{ github.event.inputs.publish_release }}"
+          else
+            VERSION="1.0.${GITHUB_RUN_NUMBER}"
+            TAG="v${VERSION}"
+            PUBLISH="false"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "build=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
+          echo "Resolved: VERSION=${VERSION} TAG=${TAG} BUILD=${GITHUB_RUN_NUMBER} PUBLISH=${PUBLISH}"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: |
+          sed -i '' "s/MARKETING_VERSION: \".*\"/MARKETING_VERSION: \"${{ steps.meta.outputs.version }}\"/" project.yml
+          sed -i '' "s/CURRENT_PROJECT_VERSION: \".*\"/CURRENT_PROJECT_VERSION: \"${{ steps.meta.outputs.build }}\"/" project.yml
+          xcodegen generate
+
+      - name: Build unsigned iOS app & Safari extension
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project NullAd.xcodeproj \
+            -scheme NullAd \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Package & verify NullAd-iOS.ipa
+        id: pkg
+        working-directory: ios
+        run: |
+          rm -rf Payload NullAd-iOS.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/NullAd.app Payload/
+
+          echo "Verifying embedded Safari Web Extension layout..."
+          test -d Payload/NullAd.app/PlugIns/NullAdSafariExtension.appex
+          test -f Payload/NullAd.app/PlugIns/NullAdSafariExtension.appex/manifest.json
+          test -f Payload/NullAd.app/PlugIns/NullAdSafariExtension.appex/rules.json
+          test -f Payload/NullAd.app/PlugIns/NullAdSafariExtension.appex/youtube_main.js
+          test -f Payload/NullAd.app/PlugIns/NullAdSafariExtension.appex/icons/icon48.png
+
+          zip -r -9 NullAd-iOS.ipa Payload
+          IPA_SIZE=$(stat -f%z NullAd-iOS.ipa)
+          echo "size=${IPA_SIZE}" >> "$GITHUB_OUTPUT"
+          ls -lh NullAd-iOS.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NullAd-iOS-${{ steps.meta.outputs.version }}
+          path: ios/NullAd-iOS.ipa
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: NullAd iOS ${{ steps.meta.outputs.tag }}
+          body: |
+            ## NullAd iOS ${{ steps.meta.outputs.tag }}
+            - Chặn quảng cáo YouTube trên Safari (kèm phát nền Background Play)
+            - Chặn Google Ads & Spotify Web
+            - Cài Hồ sơ Encrypted DNS (DoH) 1 chạm chặn quảng cáo toàn máy (Wi-Fi + 4G/5G)
+
+            ### Cài đặt / Cập nhật
+            - **SideStore / AltStore**: Thêm Source `https://raw.githubusercontent.com/${{ github.repository }}/main/altstore-source.json` để cập nhật 1 chạm qua Wi-Fi.
+            - **Sideloadly**: Tải `NullAd-iOS.ipa` bên dưới và kéo vào Sideloadly.
+          files: ios/NullAd-iOS.ipa
+
+      - name: Update AltStore / SideStore auto-update source
+        if: steps.meta.outputs.publish == 'true'
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          IPA_SIZE: ${{ steps.pkg.outputs.size }}
+        run: |
+          python3 - <<'EOF'
+          import datetime, json, os
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          version = os.environ["RELEASE_VERSION"]
+          tag = os.environ["RELEASE_TAG"]
+          size = int(os.environ["IPA_SIZE"])
+          date_str = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          path = "altstore-source.json"
+          with open(path, "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          app = data["apps"][0]
+          app["iconURL"] = f"https://raw.githubusercontent.com/{repo}/main/ios/NullAdApp/Assets.xcassets/AppIcon.appiconset/icon1024.png"
+
+          new_entry = {
+              "version": version,
+              "date": date_str,
+              "size": size,
+              "downloadURL": f"https://github.com/{repo}/releases/download/{tag}/NullAd-iOS.ipa",
+              "localizedDescription": f"NullAd iOS v{version}: Safari YouTube AdBlock + Background Play + 1-tap Encrypted DNS Profile.",
+              "minOSVersion": "16.0"
+          }
+
+          versions = [v for v in app.get("versions", []) if v.get("version") != version]
+          versions.insert(0, new_entry)
+          app["versions"] = versions[:10]
+
+          with open(path, "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add altstore-source.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(ios): update altstore-source.json for ${{ steps.meta.outputs.tag }} [skip ci]"
+            git push origin HEAD:main
+          fi

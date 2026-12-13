@@ -1,0 +1,18 @@
+{
+  "name": "NullAd iOS Source",
+  "identifier": "com.nullad.ios.source",
+  "subtitle": "Chặn quảng cáo Google Ads, YouTube Safari & Spotify Web — by Tran Thanh Dat",
+  "apps": [
+    {
+      "name": "NullAd",
+      "bundleIdentifier": "com.nullad.ios.app",
+      "developerName": "Tran Thanh Dat",
+      "subtitle": "Chặn quảng cáo YouTube Safari + DNS Toàn Máy • by Tran Thanh Dat",
+      "localizedDescription": "NullAd iOS by Tran Thanh Dat — chặn quảng cáo YouTube trên Safari (kèm phát nền khi tắt màn hình), Google Ads & Spotify Web, đồng thời cài Hồ sơ Encrypted DNS (DoH) 1 chạm cho toàn bộ iPhone trên cả Wi-Fi và 4G/5G.",
+      "iconURL": "",
+      "tintColor": "#18181B",
+      "versions": []
+    }
+  ],
+  "news": []
+}

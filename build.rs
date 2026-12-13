@@ -1,0 +1,4 @@
+// build.rs
+fn main() {
+    slint_build::compile("ui/app.slint").expect("Failed to compile ui/app.slint");
+}

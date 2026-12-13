@@ -1,0 +1,34 @@
+/* extension/cosmetic.css */
+ytd-ad-slot-renderer,
+ytd-in-feed-ad-layout-renderer,
+ytd-promoted-sparkles-web-renderer,
+ytd-promoted-sparkles-text-search-renderer,
+ytd-promoted-video-renderer,
+ytd-compact-promoted-video-renderer,
+ytd-banner-promo-renderer,
+ytd-statement-banner-renderer,
+ytd-companion-slot-renderer,
+ytd-action-companion-ad-renderer,
+ytd-display-ad-renderer,
+ytd-video-masthead-ad-v3-renderer,
+ytd-player-legacy-desktop-watch-ads-renderer,
+ytd-ads-engagement-panel-content-renderer,
+ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"],
+#player-ads,
+#masthead-ad,
+#offer-module,
+.ytp-ad-overlay-container,
+.ytp-ad-text-overlay,
+.ytp-ad-module,
+.ytp-ad-player-overlay-layout,
+.ytp-ad-action-interstitial,
+ins.adsbygoogle,
+[data-testid="ad-slot"],
+[data-testid="upgrade-button"],
+[data-testid="billboard-ad"] {
+  display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}

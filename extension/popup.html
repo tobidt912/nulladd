@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>NullAd Companion</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 280px;
+      background: #0a0a0a;
+      color: #f5f5f5;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      padding: 16px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #222;
+      margin-bottom: 14px;
+    }
+    .brand {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+    .badge {
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: 99px;
+      border: 1px solid #333;
+      color: #a3a3a3;
+    }
+    .stat-card {
+      background: #121212;
+      border: 1px solid #242424;
+      border-radius: 10px;
+      padding: 14px;
+      text-align: center;
+      margin-bottom: 14px;
+    }
+    .stat-num {
+      font-size: 28px;
+      font-weight: 700;
+      color: #ffffff;
+      line-height: 1.1;
+    }
+    .stat-label {
+      font-size: 11px;
+      color: #888;
+      margin-top: 4px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 2px;
+      border-bottom: 1px solid #181818;
+      font-size: 13px;
+    }
+    .row:last-of-type { border-bottom: none; }
+    .switch {
+      position: relative;
+      width: 38px;
+      height: 20px;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      inset: 0;
+      background: #262626;
+      border-radius: 99px;
+      cursor: pointer;
+      transition: 0.15s;
+    }
+    .slider:before {
+      content: "";
+      position: absolute;
+      height: 14px;
+      width: 14px;
+      left: 3px;
+      top: 3px;
+      background: #888;
+      border-radius: 50%;
+      transition: 0.15s;
+    }
+    input:checked + .slider { background: #ffffff; }
+    input:checked + .slider:before {
+      transform: translateX(18px);
+      background: #0a0a0a;
+    }
+    .footer {
+      margin-top: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #666;
+    }
+    button {
+      background: #171717;
+      border: 1px solid #2d2d2d;
+      color: #d4d4d4;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    button:hover { background: #262626; color: #fff; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">NULLAD</div>
+    <div class="badge" id="statusBadge">ACTIVE</div>
+  </div>
+
+  <div class="stat-card">
+    <div class="stat-num" id="blockedCount">0</div>
+    <div class="stat-label">Quảng cáo & popup đã chặn trên trình duyệt</div>
+  </div>
+
+  <div class="row">
+    <span>Bảo vệ tổng (Google Ads)</span>
+    <label class="switch"><input type="checkbox" id="enabled" /><span class="slider"></span></label>
+  </div>
+  <div class="row">
+    <span>Chặn YouTube Ads</span>
+    <label class="switch"><input type="checkbox" id="youtubeEnabled" /><span class="slider"></span></label>
+  </div>
+  <div class="row">
+    <span>Chặn Spotify Web Ads</span>
+    <label class="switch"><input type="checkbox" id="spotifyEnabled" /><span class="slider"></span></label>
+  </div>
+
+  <div class="footer">
+    <span>v1.1 • by Tran Thanh Dat</span>
+    <button id="resetBtn">Reset số liệu</button>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
