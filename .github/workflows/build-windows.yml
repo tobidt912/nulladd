@@ -1,0 +1,96 @@
+name: Build Windows Desktop (.exe — NullAd)
+
+on:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - main
+    paths:
+      - "src/**"
+      - "ui/**"
+      - "extension/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "build.rs"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Tag Release để gắn file (vd: 1.0.1 sẽ gắn chung vào Release v1.0.1)"
+        required: false
+        default: "1.0.1"
+      publish_release:
+        description: "Đẩy NullAd-Windows-x64.exe & Extension lên GitHub Releases"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version & tag
+        id: meta
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $tag = $env:GITHUB_REF.Substring("refs/tags/".Length)
+            $version = $tag.TrimStart("v")
+            $publish = "true"
+          } elseif ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") {
+            $version = "${{ github.event.inputs.version }}"
+            if ([string]::IsNullOrWhiteSpace($version)) { $version = "1.0.$env:GITHUB_RUN_NUMBER" }
+            $tag = "v$version"
+            $publish = "${{ github.event.inputs.publish_release }}"
+          } else {
+            $version = "1.0.$env:GITHUB_RUN_NUMBER"
+            $tag = "v$version"
+            $publish = "false"
+          }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$tag"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "publish=$publish"
+          Write-Host "Resolved: VERSION=$version TAG=$tag PUBLISH=$publish"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Rust unit & proxy tests
+        run: cargo test
+
+      - name: Build Windows release binary
+        run: cargo build --release
+
+      - name: Package Windows .exe & Companion Extension
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item -Path "target\release\nullad.exe" -Destination "dist\NullAd-Windows-x64.exe" -Force
+          Compress-Archive -Path "extension\*" -DestinationPath "dist\NullAd-Chrome-Extension.zip" -Force
+          Get-ChildItem dist | Select-Object Name, @{N='SizeMB';E={[math]::Round($_.Length/1MB,2)}}
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NullAd-Windows-${{ steps.meta.outputs.version }}
+          path: dist/*
+          retention-days: 30
+
+      - name: Publish to GitHub Release
+        if: steps.meta.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: NullAd ${{ steps.meta.outputs.tag }}
+          files: |
+            dist/NullAd-Windows-x64.exe
+            dist/NullAd-Chrome-Extension.zip
