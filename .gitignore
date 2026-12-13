@@ -8,4 +8,5 @@
 /ios/*.xcodeproj/
 /ios/*.xcworkspace/
 /ios/*.ipa
+/ios_tweaks/dist/
 *.DS_Store

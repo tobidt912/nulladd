@@ -1,0 +1,125 @@
+name: Build iOS Tweaks (.dylib — NullAd)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "ios_tweaks/**"
+      - ".github/workflows/build-ios-tweaks.yml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version tweak (vd: 1.0.0)"
+        required: false
+        default: "1.0.0"
+      publish_release:
+        description: "Tự tạo GitHub Release đính kèm NullAdYouTube.dylib & NullAdSpotify.dylib"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-tweaks:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve tweak version
+        id: meta
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            VERSION="${{ github.event.inputs.version }}"
+            VERSION="${VERSION:-1.0.${GITHUB_RUN_NUMBER}}"
+            PUBLISH="${{ github.event.inputs.publish_release }}"
+          else
+            VERSION="1.0.${GITHUB_RUN_NUMBER}"
+            PUBLISH="false"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=tweaks-v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
+
+      - name: Compile arm64 NullAdYouTube.dylib & NullAdSpotify.dylib
+        working-directory: ios_tweaks
+        run: |
+          mkdir -p dist
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          echo "Using iOS SDK: ${SDK_PATH}"
+
+          xcrun --sdk iphoneos clang \
+            -arch arm64 \
+            -isysroot "${SDK_PATH}" \
+            -miphoneos-version-min=15.0 \
+            -dynamiclib \
+            -fobjc-arc \
+            -O2 \
+            -Wall -Wextra \
+            -install_name "@rpath/NullAdYouTube.dylib" \
+            -framework Foundation \
+            -framework UIKit \
+            -framework AVFoundation \
+            -lobjc \
+            YouTube/NullAdYouTube.m \
+            -o dist/NullAdYouTube.dylib
+
+          xcrun --sdk iphoneos clang \
+            -arch arm64 \
+            -isysroot "${SDK_PATH}" \
+            -miphoneos-version-min=15.0 \
+            -dynamiclib \
+            -fobjc-arc \
+            -O2 \
+            -Wall -Wextra \
+            -install_name "@rpath/NullAdSpotify.dylib" \
+            -framework Foundation \
+            -framework UIKit \
+            -lobjc \
+            Spotify/NullAdSpotify.m \
+            -o dist/NullAdSpotify.dylib
+
+      - name: Verify Mach-O arm64 & zero jailbreak dependencies
+        working-directory: ios_tweaks/dist
+        run: |
+          for f in NullAdYouTube.dylib NullAdSpotify.dylib; do
+            echo "=== Verifying $f ==="
+            file "$f"
+            file "$f" | grep -q "arm64"
+            otool -L "$f"
+            if otool -L "$f" | grep -iE "substrate|ellekit|substitute"; then
+              echo "ERROR: Unexpected jailbreak dependency in $f"
+              exit 1
+            fi
+          done
+          ls -lh
+
+      - name: Upload .dylib artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NullAd-iOS-Tweaks-${{ steps.meta.outputs.version }}
+          path: ios_tweaks/dist/*.dylib
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: NullAd iOS Tweaks ${{ steps.meta.outputs.tag }}
+          body: |
+            ## NullAd iOS Tweaks ${{ steps.meta.outputs.tag }} — by Tran Thanh Dat
+            - `NullAdYouTube.dylib`: Chặn quảng cáo video/feed/sidebar ngay trong app YouTube gốc + mở Phát nền tắt màn hình & PiP + tự đồng bộ hook OTA từ GitHub.
+            - `NullAdSpotify.dylib`: Chặn endpoint quảng cáo + tắt cờ quảng cáo ngay trong app Spotify gốc + tự đồng bộ hook OTA từ GitHub.
+            - Không cần Jailbreak, không phụ thuộc CydiaSubstrate.
+
+            ### Cách tiêm vào app bằng Sideloadly
+            1. Tải file `.dylib` bên dưới.
+            2. Mở **Sideloadly** trên Windows → kéo file `.ipa` gốc đã giải mã (*decrypted IPA*) của YouTube hoặc Spotify vào.
+            3. Bấm **Advanced options** → tích **Inject dylibs/frameworks** → bấm **`+dylib/deb/framework`** → chọn `NullAdYouTube.dylib` (hoặc `NullAdSpotify.dylib`).
+            4. Bấm **Start** để Sideloadly tự tiêm, ký và cài sang iPhone.
+          files: |
+            ios_tweaks/dist/NullAdYouTube.dylib
+            ios_tweaks/dist/NullAdSpotify.dylib
