@@ -6,11 +6,13 @@ const DEFAULTS = {
   blockedCount: 0,
   otaVersion: "builtin",
   otaRuleCount: 0,
+  mvSubConfig: { enabled: true },
 };
 
 const elEnabled = document.getElementById("enabled");
 const elYt = document.getElementById("youtubeEnabled");
 const elSp = document.getElementById("spotifyEnabled");
+const elMvSub = document.getElementById("mvSubEnabled");
 const elCount = document.getElementById("blockedCount");
 const elBadge = document.getElementById("statusBadge");
 const elReset = document.getElementById("resetBtn");
@@ -39,6 +41,7 @@ chrome.storage.local.get(DEFAULTS, (res) => {
   elEnabled.checked = res.enabled;
   elYt.checked = res.youtubeEnabled;
   elSp.checked = res.spotifyEnabled;
+  elMvSub.checked = res.mvSubConfig ? res.mvSubConfig.enabled !== false : true;
   elCount.textContent = (res.blockedCount || 0).toLocaleString("vi-VN");
   updateBadge(res.enabled);
   renderOta(res.otaVersion, res.otaRuleCount);
@@ -57,6 +60,13 @@ elYt.addEventListener("change", () => {
 
 elSp.addEventListener("change", () => {
   chrome.storage.local.set({ spotifyEnabled: elSp.checked });
+});
+
+elMvSub.addEventListener("change", () => {
+  chrome.storage.local.get({ mvSubConfig: { enabled: true } }, (res) => {
+    const next = { ...(res.mvSubConfig || {}), enabled: elMvSub.checked };
+    chrome.storage.local.set({ mvSubConfig: next });
+  });
 });
 
 elReset.addEventListener("click", () => {

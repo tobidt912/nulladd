@@ -2,11 +2,4 @@
 /target/
 /dist/
 **/*.rs.bk
-
-# Xcode / iOS build outputs
-/ios/build/
-/ios/Payload/
-/ios/*.xcodeproj/
-/ios/*.xcworkspace/
-/ios/*.ipa
 *.DS_Store

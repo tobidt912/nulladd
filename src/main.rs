@@ -134,6 +134,8 @@ fn sync_bundled_extension() -> PathBuf {
         ("background.js", include_str!("../extension/background.js")),
         ("bridge.js", include_str!("../extension/bridge.js")),
         ("youtube_main.js", include_str!("../extension/youtube_main.js")),
+        ("youtube_sub.js", include_str!("../extension/youtube_sub.js")),
+        ("youtube_sub.css", include_str!("../extension/youtube_sub.css")),
         ("spotify_main.js", include_str!("../extension/spotify_main.js")),
         ("cosmetic.css", include_str!("../extension/cosmetic.css")),
         ("popup.html", include_str!("../extension/popup.html")),
