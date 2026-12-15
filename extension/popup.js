@@ -13,6 +13,7 @@ const elEnabled = document.getElementById("enabled");
 const elYt = document.getElementById("youtubeEnabled");
 const elSp = document.getElementById("spotifyEnabled");
 const elMvSub = document.getElementById("mvSubEnabled");
+const elOpenStudio = document.getElementById("openStudioBtn");
 const elCount = document.getElementById("blockedCount");
 const elBadge = document.getElementById("statusBadge");
 const elReset = document.getElementById("resetBtn");
@@ -69,6 +70,12 @@ elMvSub.addEventListener("change", () => {
   });
 });
 
+elOpenStudio.addEventListener("click", () => {
+  chrome.storage.local.set({ openMvPanelToken: Date.now() }, () => {
+    window.close();
+  });
+});
+
 elReset.addEventListener("click", () => {
   chrome.storage.local.set({ blockedCount: 0 });
   elCount.textContent = "0";
@@ -78,6 +85,7 @@ elSyncOta.addEventListener("click", () => {
   elSyncOta.disabled = true;
   elSyncOta.textContent = "Đang tải...";
   chrome.runtime.sendMessage({ type: "NULLAD_FORCE_SYNC_OTA" }, (res) => {
+    void chrome.runtime.lastError;
     elSyncOta.disabled = false;
     elSyncOta.textContent = "Cập nhật OTA";
     if (res && res.ok) renderOta(res.version, res.rules);

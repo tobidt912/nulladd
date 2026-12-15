@@ -74,8 +74,6 @@
       "ytd-player-legacy-desktop-watch-ads-renderer",
       "ytd-ads-engagement-panel-content-renderer",
       "ytd-engagement-panel-section-list-renderer[target-id='engagement-panel-ads']",
-      "#player-ads",
-      "#masthead-ad",
       "ytd-enforcement-message-view-model"
     ]
   },

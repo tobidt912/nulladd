@@ -31,24 +31,8 @@
     "ytd-player-legacy-desktop-watch-ads-renderer",
     "ytd-ads-engagement-panel-content-renderer",
     'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"]',
-    "#player-ads",
-    "#masthead-ad",
     "ytd-enforcement-message-view-model",
   ].join(",");
-
-  window.addEventListener("message", (ev) => {
-    if (ev.source === window && ev.data && ev.data.type === "NULLAD_CONFIG") {
-      const p = ev.data.payload || {};
-      active = Boolean(p.enabled !== false && p.youtubeEnabled !== false);
-      const yt = p.otaConfig && p.otaConfig.youtube;
-      if (yt) {
-        if (Array.isArray(yt.adKeys)) yt.adKeys.forEach((k) => { if (typeof k === "string" && k) AD_KEYS.add(k); });
-        if (Array.isArray(yt.adUrlPatterns) && yt.adUrlPatterns.length) adUrlPatterns = yt.adUrlPatterns.filter((x) => typeof x === "string");
-        if (Array.isArray(yt.scrubEndpoints) && yt.scrubEndpoints.length) scrubEndpoints = yt.scrubEndpoints.filter((x) => typeof x === "string");
-        if (Array.isArray(yt.adDomSelectors) && yt.adDomSelectors.length) adDomSelector = yt.adDomSelectors.filter((x) => typeof x === "string").join(",");
-      }
-    }
-  });
 
   const AD_KEYS = new Set([
     "adPlacements",
@@ -89,6 +73,34 @@
     "fulfillmentContent",
     "slotEntryTriggerData",
   ]);
+
+  window.addEventListener("message", (ev) => {
+    if (ev.source === window && ev.data && ev.data.type === "NULLAD_CONFIG") {
+      const p = ev.data.payload || {};
+      active = Boolean(p.enabled !== false && p.youtubeEnabled !== false);
+      const yt = p.otaConfig && p.otaConfig.youtube;
+      if (yt) {
+        if (Array.isArray(yt.adKeys)) {
+          yt.adKeys.forEach((k) => {
+            if (typeof k === "string" && k) AD_KEYS.add(k);
+          });
+        }
+        if (Array.isArray(yt.adUrlPatterns) && yt.adUrlPatterns.length) {
+          adUrlPatterns = yt.adUrlPatterns.filter((x) => typeof x === "string");
+        }
+        if (Array.isArray(yt.scrubEndpoints) && yt.scrubEndpoints.length) {
+          scrubEndpoints = yt.scrubEndpoints.filter((x) => typeof x === "string");
+        }
+        if (Array.isArray(yt.adDomSelectors) && yt.adDomSelectors.length) {
+          // Never repeatedly strip static empty wrapper IDs like #player-ads (cosmetic.css hides them)
+          const filtered = yt.adDomSelectors.filter(
+            (x) => typeof x === "string" && x !== "#player-ads" && x !== "#masthead-ad"
+          );
+          if (filtered.length) adDomSelector = filtered.join(",");
+        }
+      }
+    }
+  });
 
   function notifyHit(count) {
     if (count > 0) {
@@ -209,7 +221,6 @@
     };
   }
 
-  // Hook XMLHttpRequest for legacy / Polymer YouTube API requests
   const origXhrOpen = XMLHttpRequest.prototype.open;
   const origXhrSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function (method, url) {
@@ -258,13 +269,16 @@
         parsed.adSlots ||
         parsed.engagementPanels)
     ) {
-      notifyHit(scrubObject(parsed));
+      const removed = scrubObject(parsed);
+      if (removed > 0) notifyHit(removed);
     }
     return parsed;
   };
 
   // Fallback watchdog: auto-skip any server-side inserted ad & dismiss enforcement popups
   let savedMuted = null;
+  let lastAdSkipAt = 0;
+
   setInterval(() => {
     if (!active) return;
 
@@ -290,7 +304,10 @@
         )
         .forEach((btn) => {
           btn.click();
-          notifyHit(1);
+          if (Date.now() - lastAdSkipAt > 2000) {
+            lastAdSkipAt = Date.now();
+            notifyHit(1);
+          }
         });
     } else if (savedMuted !== null && video) {
       video.muted = savedMuted;
@@ -303,18 +320,22 @@
     if (adDomSelector) {
       try {
         document.querySelectorAll(adDomSelector).forEach((el) => {
+          if (el.dataset && el.dataset.nulladRemoved) return;
+          const hasRealContent =
+            el.childElementCount > 0 || (el.textContent && el.textContent.trim().length > 0);
           const dialog = el.closest("tp-yt-paper-dialog");
           if (dialog) {
             dialog.remove();
             const backdrop = document.querySelector("tp-yt-iron-overlay-backdrop");
             if (backdrop) backdrop.remove();
             if (video && video.paused) video.play().catch(() => {});
+            notifyHit(1);
           } else {
             el.remove();
+            if (hasRealContent) notifyHit(1);
           }
-          notifyHit(1);
         });
       } catch (_) {}
     }
-  }, 250);
+  }, 350);
 })();

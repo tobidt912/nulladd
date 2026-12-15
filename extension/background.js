@@ -1,4 +1,4 @@
-// extension/background.js (Chrome / Edge MV3 Service Worker — Silent GitHub OTA)
+// extension/background.js (Chrome / Edge MV3 Service Worker — Silent GitHub OTA + LRCLIB Lyrics Proxy)
 const OTA_BASE = "https://raw.githubusercontent.com/tobidt912/nulladd/main/ota";
 const SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
@@ -88,6 +88,49 @@ async function syncOTA(force = false) {
   }
 }
 
+async function searchLrclibLyrics(query) {
+  const q = String(query || "").trim();
+  if (!q) return { ok: false, error: "Chưa có tên bài hát để tìm." };
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    const url = `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`;
+    const resp = await fetch(url, {
+      signal: controller.signal,
+      headers: { "Lrclib-Client": "NullAd/1.4 (by Tran Thanh Dat)" },
+    });
+    clearTimeout(timer);
+
+    if (!resp.ok) {
+      return { ok: false, error: `LRCLIB HTTP ${resp.status}` };
+    }
+    const items = await resp.json();
+    if (!Array.isArray(items) || items.length === 0) {
+      return { ok: true, results: [] };
+    }
+
+    // Prioritize entries with syncedLyrics first
+    const mapped = items
+      .filter((it) => it && (it.syncedLyrics || it.plainLyrics))
+      .sort((a, b) => Number(Boolean(b.syncedLyrics)) - Number(Boolean(a.syncedLyrics)))
+      .slice(0, 8)
+      .map((it) => ({
+        id: it.id,
+        trackName: it.trackName || "",
+        artistName: it.artistName || "",
+        albumName: it.albumName || "",
+        duration: Number(it.duration) || 0,
+        syncedLyrics: it.syncedLyrics || "",
+        plainLyrics: it.plainLyrics || "",
+      }));
+
+    return { ok: true, results: mapped };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   syncOTA(true);
 });
@@ -104,6 +147,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg.type === "NULLAD_FORCE_SYNC_OTA") {
     syncOTA(true).then((res) => sendResponse(res));
+    return true;
+  }
+  if (msg.type === "NULLAD_SEARCH_LYRICS") {
+    searchLrclibLyrics(msg.query).then((res) => sendResponse(res));
     return true;
   }
   return false;

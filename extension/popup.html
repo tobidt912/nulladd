@@ -6,7 +6,7 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      width: 280px;
+      width: 288px;
       background: #0a0a0a;
       color: #f5f5f5;
       font-family: "Segoe UI", system-ui, sans-serif;
@@ -90,15 +90,28 @@
       transform: translateX(18px);
       background: #0a0a0a;
     }
+    .cta-btn {
+      width: 100%;
+      margin-top: 10px;
+      background: #fafafa;
+      color: #09090b;
+      border: 1px solid #ffffff;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .cta-btn:hover { background: #e4e4e7; }
     .footer {
-      margin-top: 12px;
+      margin-top: 10px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       font-size: 11px;
       color: #666;
     }
-    button {
+    button.sec {
       background: #171717;
       border: 1px solid #2d2d2d;
       color: #d4d4d4;
@@ -107,7 +120,7 @@
       font-size: 11px;
       cursor: pointer;
     }
-    button:hover { background: #262626; color: #fff; }
+    button.sec:hover { background: #262626; color: #fff; }
   </style>
 </head>
 <body>
@@ -118,7 +131,7 @@
 
   <div class="stat-card">
     <div class="stat-num" id="blockedCount">0</div>
-    <div class="stat-label">Quảng cáo & popup đã chặn trên trình duyệt</div>
+    <div class="stat-label">Quảng cáo &amp; popup đã chặn trên trình duyệt</div>
   </div>
 
   <div class="row">
@@ -137,15 +150,16 @@
     <span>Phụ đề YouTube kiểu MV</span>
     <label class="switch"><input type="checkbox" id="mvSubEnabled" /><span class="slider"></span></label>
   </div>
-  <div style="font-size:10px;color:#737373;padding:4px 2px 2px;">Mẹo: bấm nút <b>[MV]</b> cạnh nút CC trên video YouTube để chỉnh font, màu, vị trí &amp; hiệu ứng trực tiếp.</div>
 
-  <div class="footer" style="margin-top:10px;padding-top:10px;border-top:1px solid #1e1e24;">
+  <button class="cta-btn" id="openStudioBtn">Mở Studio Phụ đề [MV] trên YouTube</button>
+
+  <div class="footer" style="padding-top:10px;border-top:1px solid #1e1e24;">
     <span id="otaMeta">OTA: sẵn có</span>
-    <button id="syncOtaBtn">Cập nhật OTA</button>
+    <button class="sec" id="syncOtaBtn">Cập nhật OTA</button>
   </div>
   <div class="footer">
-    <span>v1.3 • by Tran Thanh Dat</span>
-    <button id="resetBtn">Reset số liệu</button>
+    <span>v1.4 • by Tran Thanh Dat</span>
+    <button class="sec" id="resetBtn">Reset số liệu</button>
   </div>
 
   <script src="popup.js"></script>

@@ -1,5 +1,8 @@
-// extension/bridge.js (ISOLATED world + Silent OTA CSS/config relay)
+// extension/bridge.js (ISOLATED world + Safe context guard + Silent OTA CSS/config relay)
 (function () {
+  if (window.__nulladBridgeLoaded) return;
+  window.__nulladBridgeLoaded = true;
+
   const DEFAULTS = {
     enabled: true,
     youtubeEnabled: true,
@@ -7,6 +10,38 @@
     blockedCount: 0,
     otaConfig: null,
   };
+
+  function extAlive() {
+    try {
+      return typeof chrome !== "undefined" && Boolean(chrome.runtime && chrome.runtime.id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function safeStorageGet(keys, cb) {
+    if (!extAlive()) return;
+    try {
+      chrome.storage.local.get(keys, (res) => {
+        if (!extAlive()) return;
+        try {
+          if (chrome.runtime.lastError) return;
+          cb(res || keys);
+        } catch (_) {}
+      });
+    } catch (_) {}
+  }
+
+  function safeStorageSet(obj) {
+    if (!extAlive()) return;
+    try {
+      chrome.storage.local.set(obj, () => {
+        try {
+          void chrome.runtime.lastError;
+        } catch (_) {}
+      });
+    } catch (_) {}
+  }
 
   function injectOtaCss(cssText) {
     if (!cssText || typeof cssText !== "string") return;
@@ -31,28 +66,56 @@
     }
   }
 
-  chrome.storage.local.get(DEFAULTS, (res) => {
+  safeStorageGet(DEFAULTS, (res) => {
     pushConfig(res);
   });
 
-  try {
-    chrome.runtime.sendMessage({ type: "NULLAD_MAYBE_SYNC_OTA" }, () => {
-      void chrome.runtime.lastError;
-    });
-  } catch (_) {}
+  if (extAlive()) {
+    try {
+      chrome.runtime.sendMessage({ type: "NULLAD_MAYBE_SYNC_OTA" }, () => {
+        try {
+          void chrome.runtime.lastError;
+        } catch (_) {}
+      });
+    } catch (_) {}
+  }
 
-  chrome.storage.onChanged.addListener((_, area) => {
-    if (area !== "local") return;
-    chrome.storage.local.get(DEFAULTS, (res) => {
-      pushConfig(res);
+  if (extAlive() && chrome.storage && chrome.storage.onChanged) {
+    try {
+      chrome.storage.onChanged.addListener((_, area) => {
+        if (area !== "local" || !extAlive()) return;
+        safeStorageGet(DEFAULTS, (res) => {
+          pushConfig(res);
+        });
+      });
+    } catch (_) {}
+  }
+
+  // Batch hit counter increments safely to avoid storage spam and never throw on reload
+  let pendingHits = 0;
+  let flushTimer = null;
+
+  function flushHits() {
+    flushTimer = null;
+    if (pendingHits <= 0 || !extAlive()) {
+      pendingHits = 0;
+      return;
+    }
+    const delta = pendingHits;
+    pendingHits = 0;
+    safeStorageGet({ blockedCount: 0 }, (res) => {
+      safeStorageSet({ blockedCount: (res.blockedCount || 0) + delta });
     });
-  });
+  }
 
   window.addEventListener("message", (ev) => {
     if (ev.source !== window || !ev.data || ev.data.type !== "NULLAD_HIT") return;
+    if (!extAlive()) return;
     const inc = Number(ev.data.count) || 1;
-    chrome.storage.local.get({ blockedCount: 0 }, (res) => {
-      chrome.storage.local.set({ blockedCount: (res.blockedCount || 0) + inc });
-    });
+    if (inc <= 0) return;
+    pendingHits += inc;
+    if (!flushTimer) {
+      flushTimer = setTimeout(flushHits, 800);
+    }
   });
 })();
