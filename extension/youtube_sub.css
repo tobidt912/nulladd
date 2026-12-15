@@ -258,8 +258,8 @@
 
 .na-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
   margin-bottom: 12px;
 }
 
@@ -268,7 +268,7 @@
   border: 1px solid #282832;
   color: #a1a1aa;
   border-radius: 8px;
-  padding: 7px 8px;
+  padding: 7px 5px;
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
@@ -278,6 +278,44 @@
   background: #fafafa;
   color: #09090b;
   border-color: #ffffff;
+}
+
+.na-ai-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #16161d;
+  border: 1px solid #2a2a35;
+  color: #d4d4d8;
+  margin-top: 8px;
+  width: 100%;
+}
+
+.na-ai-pill.na-live {
+  background: rgba(5, 46, 22, 0.72);
+  border-color: #166534;
+  color: #86efac;
+}
+
+.na-ai-pill.na-err {
+  background: rgba(69, 10, 10, 0.72);
+  border-color: #991b1b;
+  color: #fca5a5;
+}
+
+.na-tag-group {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.na-lyric-tag.na-match {
+  background: #14532d;
+  color: #86efac;
 }
 
 .na-sec {

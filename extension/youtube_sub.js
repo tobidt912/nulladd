@@ -1,5 +1,5 @@
-// extension/youtube_sub.js — NullAd MV Subtitles & Synced Lyrics Studio by Tran Thanh Dat
-// Zero innerHTML (100% Trusted Types CSP safe) + YouTube 2026 frosted-pill toolbar compatible
+// extension/youtube_sub.js — NullAd MV Subtitles, Synced Lyrics, SRT/VTT/LRC & Groq AI Live Sub
+// Zero innerHTML (Trusted Types CSP safe) + YouTube 2026 frosted-pill toolbar compatible — by Tran Thanh Dat
 (function () {
   if (window.__nulladMvSub) return;
   window.__nulladMvSub = true;
@@ -153,11 +153,25 @@
   let lastUrl = location.href;
   let activePanelTab = "style";
 
-  // Synced LRCLIB lyrics state (per video)
-  let syncedLyrics = null; // Array<{ time: number, text: string }>
-  let activeTrackMeta = null;
+  // Timed subtitles state (LRCLIB / SRT / VTT / Description)
+  let timedCues = null; // Array<{ time: number, endTime?: number, text: string }>
   let lyricOffsetSec = 0;
   let lastSyncedIdx = -2;
+
+  // Groq Cloud AI Live Sub state
+  let aiActive = false;
+  let aiLanguage = "auto";
+  let aiChunkMs = 4500;
+  let aiHasKey = false;
+  let aiAudioStream = null;
+  let aiAudioCtx = null;
+  let aiAnalyser = null;
+  let aiRecorder = null;
+  let aiLoopTimer = null;
+  let aiChunkHasSound = false;
+  let aiSoundPollTimer = null;
+  let aiLastText = "";
+  let aiPrevText = "";
 
   function extAlive() {
     try {
@@ -221,7 +235,7 @@
     }
   }
 
-  // Pure DOM builder — zero innerHTML (Trusted Types safe on YouTube)
+  // Pure DOM builder — zero .innerHTML (Trusted Types CSP safe on YouTube)
   function h(tag, props, children) {
     const node = document.createElement(tag);
     if (props) {
@@ -243,6 +257,7 @@
     return node;
   }
 
+  // --- Universal Subtitle Parsers: LRC, SRT, VTT, and YouTube Description ---
   function parseLrc(lrcText) {
     if (!lrcText || typeof lrcText !== "string") return [];
     const lines = [];
@@ -273,13 +288,106 @@
     return lines;
   }
 
+  function parseTimestampHMS(ts) {
+    const clean = ts.trim().replace(",", ".");
+    const parts = clean.split(":").map((p) => parseFloat(p));
+    if (parts.some((n) => !Number.isFinite(n))) return NaN;
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    return NaN;
+  }
+
+  function parseSrtOrVtt(rawText) {
+    if (!rawText || typeof rawText !== "string") return [];
+    const normalized = rawText.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+    const blocks = normalized.split(/\n{2,}/);
+    const cues = [];
+    const rangeRe = /(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3})/;
+
+    for (const block of blocks) {
+      const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+      if (lines.length === 0) continue;
+      const timeIdx = lines.findIndex((l) => rangeRe.test(l));
+      if (timeIdx < 0) continue;
+      const m = lines[timeIdx].match(rangeRe);
+      if (!m) continue;
+      const start = parseTimestampHMS(m[1]);
+      const end = parseTimestampHMS(m[2]);
+      if (!Number.isFinite(start)) continue;
+      const text = lines
+        .slice(timeIdx + 1)
+        .join("\n")
+        .replace(/<[^>]+>/g, "")
+        .trim();
+      if (text) {
+        cues.push({ time: start, endTime: Number.isFinite(end) ? end : undefined, text });
+      }
+    }
+    cues.sort((a, b) => a.time - b.time);
+    return cues;
+  }
+
+  function parseTimestampedText(rawText) {
+    const lines = [];
+    const re = /^\s*(?:\[)?(\d{1,2}:\d{2}(?::\d{2})?)(?:\])?\s*[-–—|:]?\s*(.+)$/;
+    for (const raw of rawText.split(/\r?\n/)) {
+      const m = raw.match(re);
+      if (!m) continue;
+      const t = parseTimestampHMS(m[1]);
+      const text = m[2].trim();
+      if (Number.isFinite(t) && text) {
+        lines.push({ time: t, text });
+      }
+    }
+    lines.sort((a, b) => a.time - b.time);
+    return lines;
+  }
+
+  function parseAnySubtitle(rawText, fallbackDurationSec) {
+    if (!rawText || typeof rawText !== "string") return [];
+    const srt = parseSrtOrVtt(rawText);
+    if (srt.length > 0) return srt;
+    const lrc = parseLrc(rawText);
+    if (lrc.length > 0) return lrc;
+    const ts = parseTimestampedText(rawText);
+    if (ts.length >= 2) return ts;
+
+    // Plain lyrics fallback: distribute evenly across video duration
+    const plainLines = rawText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !/^https?:\/\//i.test(l) && !/^#/.test(l));
+    if (plainLines.length >= 3) {
+      const dur = fallbackDurationSec > 20 ? fallbackDurationSec : plainLines.length * 4;
+      const startPad = Math.min(8, dur * 0.05);
+      const usable = Math.max(10, dur - startPad * 2);
+      const step = usable / plainLines.length;
+      return plainLines.map((text, idx) => ({
+        time: startPad + idx * step,
+        text,
+      }));
+    }
+    return [];
+  }
+
+  function getChannelName() {
+    const el =
+      document.querySelector("ytd-watch-metadata ytd-channel-name a") ||
+      document.querySelector("#owner #channel-name a") ||
+      document.querySelector("ytd-video-owner-renderer #channel-name yt-formatted-string");
+    return (el && el.textContent ? el.textContent : "")
+      .replace(/\s*-\s*Topic\s*$/i, "")
+      .replace(/Official/gi, "")
+      .trim();
+  }
+
   function cleanYouTubeTitle() {
     const h1 =
       document.querySelector("ytd-watch-metadata h1 yt-formatted-string") ||
       document.querySelector("#title h1") ||
       document.querySelector("h1.ytd-watch-metadata");
     const raw = (h1 && h1.textContent) || document.title.replace(/\s*-\s*YouTube\s*$/i, "");
-    return raw
+    const title = raw
       .replace(/\[[^\]]*\]/g, " ")
       .replace(/\([^)]*(official|mv|music video|lyric|audio|visualizer|live|hd|4k|prod\.?)[^)]*\)/gi, " ")
       .replace(/\b(official\s*(music\s*)?video|official\s*mv|lyric\s*video|lyrics?|mv|audio|4k|hd)\b/gi, " ")
@@ -288,6 +396,29 @@
       .replace(/[|•·–—]/g, " ")
       .replace(/\s+/g, " ")
       .trim();
+
+    const channel = getChannelName();
+    if (channel && !title.toLowerCase().includes(channel.toLowerCase())) {
+      return `${title} ${channel}`.trim();
+    }
+    return title;
+  }
+
+  function extractDescriptionLyrics() {
+    const expBtn = document.querySelector("ytd-watch-metadata #expand");
+    if (expBtn) {
+      try { expBtn.click(); } catch (_) {}
+    }
+    const descNode =
+      document.querySelector("ytd-watch-metadata #description-inline-expander yt-attributed-string") ||
+      document.querySelector("ytd-watch-metadata #description-inline-expander") ||
+      document.querySelector("#description .content");
+    const raw = descNode ? descNode.textContent || "" : "";
+    if (!raw.trim()) return "";
+
+    // Prefer content after a Lyrics / Lời bài hát header if present
+    const marker = raw.match(/(?:lyrics|lời\s*bài\s*hát|lời\s*nhạc)\s*:?\s*\n([\s\S]+)/i);
+    return marker ? marker[1].trim() : raw.trim();
   }
 
   function formatDuration(sec) {
@@ -343,6 +474,10 @@
     return document.getElementById("movie_player");
   }
 
+  function getVideo() {
+    return document.querySelector("video.html5-main-video") || document.querySelector("video");
+  }
+
   function applyStyles() {
     const player = getPlayer();
     if (player) {
@@ -393,8 +528,8 @@
     stageEl.style.setProperty("--na-sub-pad-y", hasBg ? "9px" : "0px");
     stageEl.style.setProperty("--na-sub-pad-x", hasBg ? "18px" : "0px");
 
-    if (prevEl) prevEl.style.display = cfg.showPrevLine && prevText ? "block" : "none";
-    if (nextEl) nextEl.style.display = cfg.showNextLine && nextText ? "block" : "none";
+    if (prevEl) prevEl.style.display = cfg.showPrevLine && (showingPreview || prevText) ? "block" : "none";
+    if (nextEl) nextEl.style.display = cfg.showNextLine && (showingPreview || nextText) ? "block" : "none";
   }
 
   function triggerAnim() {
@@ -412,13 +547,12 @@
     }
 
     if (!curr) {
-      // Show live sample preview when Studio panel is open so user sees every slider immediately!
       if (panelEl && panelEl.classList.contains("na-open")) {
         showingPreview = true;
         stageEl.classList.remove("na-hidden");
         prevEl.textContent = "Đêm nay nghe nhạc sạch quảng cáo";
         currEl.textContent = "NullAd MV Subtitles — Chỉnh live theo gu của bạn";
-        nextEl.textContent = "Bật CC YouTube hoặc vào tab Lời Bài Hát (Lyrics)";
+        nextEl.textContent = "Hỗ trợ CC YouTube, LRCLIB, .SRT/.LRC & AI Live Sub";
         prevEl.style.display = cfg.showPrevLine ? "block" : "none";
         nextEl.style.display = cfg.showNextLine ? "block" : "none";
         return;
@@ -431,7 +565,7 @@
         stageEl.classList.add("na-hidden");
         return;
       }
-      if (Date.now() - lastNonEmptyAt > 260) {
+      if (Date.now() - lastNonEmptyAt > 300) {
         stageEl.classList.add("na-hidden");
       }
       return;
@@ -464,29 +598,37 @@
     }
   }
 
-  function renderFromSyncedLyrics() {
-    if (!syncedLyrics || syncedLyrics.length === 0) return false;
-    const video = document.querySelector("video.html5-main-video") || document.querySelector("video");
+  function renderFromTimedCues() {
+    if (!timedCues || timedCues.length === 0) return false;
+    const video = getVideo();
     if (!video) return false;
 
     const t = (video.currentTime || 0) + lyricOffsetSec;
     let idx = -1;
-    for (let i = 0; i < syncedLyrics.length; i++) {
-      if (syncedLyrics[i].time <= t) idx = i;
+    for (let i = 0; i < timedCues.length; i++) {
+      if (timedCues[i].time <= t) idx = i;
       else break;
+    }
+
+    if (idx >= 0 && timedCues[idx].endTime && t > timedCues[idx].endTime + 0.35) {
+      if (lastSyncedIdx !== -3) {
+        lastSyncedIdx = -3;
+        renderTriplet(timedCues[idx].text, "", "", false);
+      }
+      return true;
     }
 
     if (idx === lastSyncedIdx && currentText) return true;
     lastSyncedIdx = idx;
 
     if (idx < 0) {
-      renderTriplet("", "", syncedLyrics[0] ? syncedLyrics[0].text : "", false);
+      renderTriplet("", "", timedCues[0] ? timedCues[0].text : "", false);
       return true;
     }
 
-    const curr = syncedLyrics[idx].text;
-    const prev = idx > 0 ? syncedLyrics[idx - 1].text : "";
-    const next = idx + 1 < syncedLyrics.length ? syncedLyrics[idx + 1].text : "";
+    const curr = timedCues[idx].text;
+    const prev = idx > 0 ? timedCues[idx - 1].text : "";
+    const next = idx + 1 < timedCues.length ? timedCues[idx + 1].text : "";
     renderTriplet(prev, curr, next, true);
     return true;
   }
@@ -554,11 +696,239 @@
 
   function updateSubtitleTick() {
     if (!cfg.enabled) return;
-    if (syncedLyrics && syncedLyrics.length > 0) {
-      renderFromSyncedLyrics();
+    if (aiActive) {
+      if (aiLastText) {
+        renderTriplet(aiPrevText, aiLastText, "", false);
+      } else {
+        renderTriplet("", "", "", false);
+      }
+      return;
+    }
+    if (timedCues && timedCues.length > 0) {
+      renderFromTimedCues();
     } else {
       renderFromYouTubeCC(readYouTubeCaptions());
     }
+  }
+
+  // --- Groq Cloud AI Live Subtitles (0 MB local model — captures <video>.captureStream()) ---
+  function setAiPill(text, mode) {
+    if (!refs.aiPill) return;
+    refs.aiPill.textContent = text;
+    refs.aiPill.className = `na-ai-pill${mode === "live" ? " na-live" : mode === "err" ? " na-err" : ""}`;
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = String(reader.result || "");
+        const comma = res.indexOf(",");
+        resolve(comma >= 0 ? res.slice(comma + 1) : "");
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function stopAiLiveSub(statusText) {
+    aiActive = false;
+    if (aiLoopTimer) {
+      clearTimeout(aiLoopTimer);
+      aiLoopTimer = null;
+    }
+    if (aiSoundPollTimer) {
+      clearInterval(aiSoundPollTimer);
+      aiSoundPollTimer = null;
+    }
+    if (aiRecorder) {
+      try {
+        if (aiRecorder.state !== "inactive") aiRecorder.stop();
+      } catch (_) {}
+      aiRecorder = null;
+    }
+    if (aiAudioCtx) {
+      try { aiAudioCtx.close(); } catch (_) {}
+      aiAudioCtx = null;
+      aiAnalyser = null;
+    }
+    aiAudioStream = null;
+    aiLastText = "";
+    aiPrevText = "";
+
+    if (refs.aiToggleBtn) {
+      refs.aiToggleBtn.textContent = "Bắt đầu AI Nghe & Tạo Sub";
+      refs.aiToggleBtn.classList.add("na-primary");
+    }
+    if (statusText) setAiPill(statusText, "idle");
+  }
+
+  function pickAudioMimeType() {
+    if (typeof MediaRecorder === "undefined") return "";
+    const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+    for (const c of candidates) {
+      try {
+        if (MediaRecorder.isTypeSupported(c)) return c;
+      } catch (_) {}
+    }
+    return "";
+  }
+
+  function recordNextAiChunk() {
+    if (!aiActive || !aiAudioStream) return;
+    const video = getVideo();
+    if (!video || video.paused || video.ended) {
+      aiLoopTimer = setTimeout(recordNextAiChunk, 600);
+      return;
+    }
+
+    const mimeType = pickAudioMimeType();
+    let rec;
+    try {
+      rec = mimeType
+        ? new MediaRecorder(aiAudioStream, { mimeType, audioBitsPerSecond: 32000 })
+        : new MediaRecorder(aiAudioStream);
+    } catch (err) {
+      stopAiLiveSub(`Lỗi MediaRecorder: ${err.message}`);
+      setAiPill(`Lỗi thu âm: ${err.message}`, "err");
+      return;
+    }
+
+    aiRecorder = rec;
+    aiChunkHasSound = false;
+    const parts = [];
+
+    rec.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) parts.push(ev.data);
+    };
+
+    rec.onstop = async () => {
+      if (!aiActive) return;
+      // Immediately start the next standalone recording cycle so zero speech is missed
+      recordNextAiChunk();
+
+      const hadSound = aiChunkHasSound || !aiAnalyser;
+      if (!hadSound || parts.length === 0) return;
+
+      const blob = new Blob(parts, { type: mimeType || "audio/webm" });
+      if (blob.size < 1800) return;
+
+      try {
+        const audioBase64 = await blobToBase64(blob);
+        safeSendMessage(
+          {
+            type: "NULLAD_GROQ_TRANSCRIBE",
+            audioBase64,
+            mimeType: blob.type || "audio/webm",
+            language: aiLanguage,
+          },
+          (res) => {
+            if (!aiActive) return;
+            if (!res || !res.ok) {
+              const errMsg = (res && res.error) || "Lỗi Groq API";
+              setAiPill(`Lỗi AI: ${errMsg}`, "err");
+              if (res && (res.status === 401 || res.status === 403)) {
+                stopAiLiveSub();
+                setAiPill("Groq API Key không hợp lệ — kiểm tra lại key.", "err");
+              }
+              return;
+            }
+            setAiPill(`Đang nghe & tạo sub live (Groq Whisper${res.language ? ` • ${res.language}` : ""})`, "live");
+            if (res.text && res.text !== aiLastText) {
+              if (aiLastText) aiPrevText = aiLastText;
+              aiLastText = res.text;
+              renderTriplet(aiPrevText, aiLastText, "", true);
+            }
+          }
+        );
+      } catch (_) {}
+    };
+
+    try {
+      rec.start();
+    } catch (err) {
+      stopAiLiveSub();
+      setAiPill(`Không khởi động thu âm được: ${err.message}`, "err");
+      return;
+    }
+
+    aiLoopTimer = setTimeout(() => {
+      try {
+        if (rec.state !== "inactive") rec.stop();
+      } catch (_) {}
+    }, aiChunkMs);
+  }
+
+  function startAiLiveSub() {
+    if (!aiHasKey) {
+      setAiPill("Hãy dán Groq API Key miễn phí (console.groq.com/keys) rồi bấm Lưu Key trước.", "err");
+      return;
+    }
+    const video = getVideo();
+    if (!video) {
+      setAiPill("Chưa thấy trình phát video YouTube.", "err");
+      return;
+    }
+    if (typeof video.captureStream !== "function" && typeof video.mozCaptureStream !== "function") {
+      setAiPill("Trình duyệt không hỗ trợ captureStream() trên video.", "err");
+      return;
+    }
+
+    let rawStream;
+    try {
+      rawStream = video.captureStream ? video.captureStream() : video.mozCaptureStream();
+    } catch (err) {
+      setAiPill(`Không thu được âm thanh (video có thể dính DRM): ${err.message}`, "err");
+      return;
+    }
+
+    const audioTracks = rawStream ? rawStream.getAudioTracks() : [];
+    if (audioTracks.length === 0) {
+      setAiPill("Video chưa phát hoặc có bảo vệ DRM nên không có luồng âm thanh — hãy bấm Play video trước.", "err");
+      return;
+    }
+
+    stopAiLiveSub();
+    timedCues = null;
+    cfg.enabled = true;
+    applyStyles();
+    saveConfig();
+
+    aiAudioStream = new MediaStream(audioTracks);
+    aiActive = true;
+
+    // Lightweight RMS silence detector to avoid wasting free quota during quiet parts
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        aiAudioCtx = new AC();
+        const src = aiAudioCtx.createMediaStreamSource(aiAudioStream);
+        aiAnalyser = aiAudioCtx.createAnalyser();
+        aiAnalyser.fftSize = 512;
+        src.connect(aiAnalyser);
+        const buf = new Uint8Array(aiAnalyser.fftSize);
+        aiSoundPollTimer = setInterval(() => {
+          if (!aiAnalyser) return;
+          aiAnalyser.getByteTimeDomainData(buf);
+          let sum = 0;
+          for (let i = 0; i < buf.length; i++) {
+            const v = (buf[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / buf.length);
+          if (rms > 0.012) aiChunkHasSound = true;
+        }, 200);
+      }
+    } catch (_) {
+      aiAnalyser = null;
+    }
+
+    if (refs.aiToggleBtn) {
+      refs.aiToggleBtn.textContent = "Dừng AI Live Sub";
+      refs.aiToggleBtn.classList.remove("na-primary");
+    }
+    setAiPill("Đang lắng nghe âm thanh YouTube... (chữ hiện sau ~4 giây)", "live");
+    recordNextAiChunk();
   }
 
   function ensureCaptionObserver() {
@@ -570,7 +940,7 @@
     if (captionObserver) captionObserver.disconnect();
     observedContainer = container;
     captionObserver = new MutationObserver(() => {
-      if (!syncedLyrics) updateSubtitleTick();
+      if (!timedCues && !aiActive) updateSubtitleTick();
     });
     captionObserver.observe(container, {
       childList: true,
@@ -591,7 +961,6 @@
   }
 
   function buildToolbarButton(player) {
-    // Support BOTH YouTube classic toolbar AND 2026 nested frosted-pill controls!
     const ccBtn =
       player.querySelector(".ytp-right-controls .ytp-subtitles-button") ||
       player.querySelector(".ytp-subtitles-button");
@@ -608,7 +977,7 @@
       {
         type: "button",
         className: "ytp-button nullad-sub-ytbtn",
-        title: "NullAd MV Subtitles — Tùy chỉnh phụ đề & lời bài hát",
+        title: "NullAd MV Subtitles — Phụ đề MV, Lời bài hát & AI Live Sub",
       },
       [badge]
     );
@@ -640,14 +1009,12 @@
       }
       syncPanelInputs();
       updateSubtitleTick();
-    } else {
-      // Clear preview text when closing if no real sub is active
-      if (!syncedLyrics && readYouTubeCaptions().length === 0) {
-        currentText = "";
-        prevText = "";
-        nextText = "";
-        if (stageEl) stageEl.classList.add("na-hidden");
-      }
+    } else if (showingPreview) {
+      showingPreview = false;
+      prevEl.textContent = "";
+      currEl.textContent = "";
+      nextEl.textContent = "";
+      if (stageEl) stageEl.classList.add("na-hidden");
     }
   }
 
@@ -682,18 +1049,33 @@
     return { sec, range, valSpan };
   }
 
+  function loadTimedCues(cues, label) {
+    stopAiLiveSub();
+    timedCues = cues;
+    lastSyncedIdx = -2;
+    cfg.enabled = true;
+    applyStyles();
+    saveConfig();
+    if (refs.lyricStatus) refs.lyricStatus.textContent = label;
+    updateSubtitleTick();
+  }
+
   function runLyricsSearch(query) {
     const q = (query || "").trim();
     if (!q) {
       refs.lyricStatus.textContent = "Nhập tên bài hát + ca sĩ rồi bấm Tìm lời.";
       return;
     }
+    const video = getVideo();
+    const duration = video && Number.isFinite(video.duration) ? Math.round(video.duration) : 0;
+    const artist = getChannelName();
+
     refs.lyricSearchBtn.disabled = true;
     refs.lyricSearchBtn.textContent = "Đang tìm...";
-    refs.lyricStatus.textContent = `Đang tìm lời đồng bộ cho "${q}"...`;
+    refs.lyricStatus.textContent = `Đang tìm lời khớp "${q}"${duration ? ` (${formatDuration(duration)})` : ""}...`;
     while (refs.lyricList.firstChild) refs.lyricList.removeChild(refs.lyricList.firstChild);
 
-    safeSendMessage({ type: "NULLAD_SEARCH_LYRICS", query: q }, (res) => {
+    safeSendMessage({ type: "NULLAD_SEARCH_LYRICS", query: q, artist, duration }, (res) => {
       refs.lyricSearchBtn.disabled = false;
       refs.lyricSearchBtn.textContent = "Tìm lời";
       if (!res || !res.ok) {
@@ -703,19 +1085,27 @@
       const results = res.results || [];
       if (results.length === 0) {
         refs.lyricStatus.textContent =
-          "Không thấy bài khớp. Thử gõ gọn hơn: chỉ giữ Tên bài + Tên ca sĩ (bỏ chữ MV/ft).";
+          "Không thấy bài này trên LRCLIB (nhạc underground mới?). Thử bấm 'Quét Mô tả YTB', nạp file .srt/.lrc hoặc dùng tab 'AI Live Sub'!";
         return;
       }
-      refs.lyricStatus.textContent = `Tìm thấy ${results.length} bản lời — bấm chọn bản [SYNC] để chạy khớp nhịp nhạc:`;
+      refs.lyricStatus.textContent = `Tìm thấy ${results.length} bản lời (ưu tiên đúng thời lượng video):`;
       results.forEach((item) => {
         const hasSync = Boolean(item.syncedLyrics);
         const dur = formatDuration(item.duration);
+        const tags = [];
+        if (item.durationMatch) {
+          tags.push(h("span", { className: "na-lyric-tag na-match", text: "KHỚP GIỜ" }));
+        }
+        tags.push(
+          h("span", {
+            className: hasSync ? "na-lyric-tag" : "na-lyric-tag na-plain",
+            text: hasSync ? "SYNC" : "TEXT",
+          })
+        );
+
         const btn = h(
           "button",
-          {
-            type: "button",
-            className: "na-lyric-item",
-          },
+          { type: "button", className: "na-lyric-item" },
           [
             h("div", {}, [
               h("div", { className: "na-lyric-title", text: item.trackName || "(Không tên)" }),
@@ -724,34 +1114,24 @@
                 text: `${item.artistName || "Unknown"}${dur ? ` • ${dur}` : ""}`,
               }),
             ]),
-            h("span", {
-              className: hasSync ? "na-lyric-tag" : "na-lyric-tag na-plain",
-              text: hasSync ? "SYNC" : "TEXT",
-            }),
+            h("div", { className: "na-tag-group" }, tags),
           ]
         );
         btn.addEventListener("click", () => {
-          if (!hasSync) {
-            refs.lyricStatus.textContent =
-              "Bản này chỉ có lời tĩnh (TEXT), hãy chọn bản có nhãn SYNC để chạy theo nhịp nhạc.";
-            return;
-          }
-          const parsed = parseLrc(item.syncedLyrics);
+          const parsed = hasSync
+            ? parseLrc(item.syncedLyrics)
+            : parseAnySubtitle(item.plainLyrics, duration);
           if (parsed.length === 0) {
-            refs.lyricStatus.textContent = "File lời đồng bộ rỗng, thử chọn bản khác.";
+            refs.lyricStatus.textContent = "Bản lời rỗng, thử chọn bản khác.";
             return;
           }
-          syncedLyrics = parsed;
-          activeTrackMeta = item;
-          lastSyncedIdx = -2;
-          cfg.enabled = true;
-          applyStyles();
-          saveConfig();
           refs.lyricList.querySelectorAll(".na-lyric-item").forEach((el) => {
             el.classList.toggle("na-active-track", el === btn);
           });
-          refs.lyricStatus.textContent = `Đang chạy lời SYNC: ${item.trackName} — ${item.artistName} (${parsed.length} dòng). Nếu lệch nhịp, kéo thanh Độ trễ bên dưới.`;
-          updateSubtitleTick();
+          loadTimedCues(
+            parsed,
+            `Đang chạy ${hasSync ? "SYNC" : "TEXT ước lượng"}: ${item.trackName} — ${item.artistName} (${parsed.length} dòng).`
+          );
         });
         refs.lyricList.appendChild(btn);
       });
@@ -768,29 +1148,35 @@
     const header = h("div", { className: "na-panel-head" }, [
       h("div", {}, [
         h("div", { className: "na-panel-title", text: "NULLAD MV SUBTITLES" }),
-        h("div", { className: "na-panel-sub", text: "Phụ đề kiểu Video Nhạc & Synced Lyrics • by Tran Thanh Dat" }),
+        h("div", { className: "na-panel-sub", text: "MV Style • Lyrics • SRT/LRC • AI Live • by Tran Thanh Dat" }),
       ]),
       closeBtn,
     ]);
 
-    // 2 tabs: Giao diện MV | Lời bài hát (Lyrics)
-    const tabStyleBtn = h("button", { type: "button", className: "na-tab-btn na-selected", text: "Giao diện MV" });
-    const tabLyricsBtn = h("button", { type: "button", className: "na-tab-btn", text: "Lời bài hát (Lyrics)" });
+    // 3 tabs: Giao diện | Lời & File | AI Live Sub
+    const tabStyleBtn = h("button", { type: "button", className: "na-tab-btn na-selected", text: "Giao diện" });
+    const tabLyricsBtn = h("button", { type: "button", className: "na-tab-btn", text: "Lời & File" });
+    const tabAiBtn = h("button", { type: "button", className: "na-tab-btn", text: "AI Live Sub" });
+
     const styleView = h("div", {});
     const lyricsView = h("div", { style: { display: "none" } });
+    const aiView = h("div", { style: { display: "none" } });
 
     function setTab(name) {
       activePanelTab = name;
       tabStyleBtn.classList.toggle("na-selected", name === "style");
       tabLyricsBtn.classList.toggle("na-selected", name === "lyrics");
+      tabAiBtn.classList.toggle("na-selected", name === "ai");
       styleView.style.display = name === "style" ? "block" : "none";
       lyricsView.style.display = name === "lyrics" ? "block" : "none";
+      aiView.style.display = name === "ai" ? "block" : "none";
       if (name === "lyrics" && refs.lyricQuery && !refs.lyricQuery.value.trim()) {
         refs.lyricQuery.value = cleanYouTubeTitle();
       }
     }
     tabStyleBtn.addEventListener("click", () => setTab("style"));
     tabLyricsBtn.addEventListener("click", () => setTab("lyrics"));
+    tabAiBtn.addEventListener("click", () => setTab("ai"));
 
     // --- TAB 1: STYLE STUDIO ---
     const tEnabled = makeToggleRow("Bật phụ đề kiểu MV (thay sub gốc YTB)", (v) => {
@@ -827,15 +1213,6 @@
     refs.italic = tItalic.input;
     refs.upper = tUpper.input;
 
-    const togglesSec = h("div", { className: "na-sec" }, [
-      tEnabled.row,
-      tPrev.row,
-      tNext.row,
-      tItalic.row,
-      tUpper.row,
-    ]);
-
-    // Presets grid
     refs.presetChips = [];
     const presetGrid = h(
       "div",
@@ -853,10 +1230,6 @@
         return chip;
       })
     );
-    const presetsSec = h("div", { className: "na-sec" }, [
-      h("div", { className: "na-label-row" }, [h("span", { text: "KIỂU MẪU MV CÓ SẴN" })]),
-      presetGrid,
-    ]);
 
     const rSize = makeRangeSection("Cỡ chữ", 16, 56, 1, (n) => `${n}px`, (n) => {
       cfg.fontSize = n;
@@ -889,7 +1262,6 @@
     refs.bg = rBg;
     refs.blur = rBlur;
 
-    // Font selector + custom input
     const fontSelect = h(
       "select",
       { className: "na-select" },
@@ -898,7 +1270,7 @@
     const customFontInput = h("input", {
       type: "text",
       className: "na-input",
-      placeholder: "Tên font cài trên Windows (vd: Montserrat, Be Vietnam Pro)...",
+      placeholder: "Tên font Windows (vd: Montserrat, Be Vietnam Pro)...",
       style: { marginTop: "6px", display: "none" },
     });
     fontSelect.addEventListener("change", () => {
@@ -914,19 +1286,9 @@
     });
     refs.fontSelect = fontSelect;
     refs.customFontInput = customFontInput;
-    const fontSec = h("div", { className: "na-sec" }, [
-      h("div", { className: "na-label-row" }, [h("span", { text: "Font chữ" })]),
-      fontSelect,
-      customFontInput,
-    ]);
 
-    // Colors
     refs.swatches = [];
-    const colorPicker = h("input", {
-      type: "color",
-      className: "na-color-picker",
-      title: "Chọn màu bất kỳ",
-    });
+    const colorPicker = h("input", { type: "color", className: "na-color-picker", title: "Chọn màu bất kỳ" });
     colorPicker.addEventListener("input", () => {
       cfg.color = colorPicker.value;
       syncPanelInputs();
@@ -935,36 +1297,27 @@
     });
     refs.colorPicker = colorPicker;
 
-    const colorRow = h(
-      "div",
-      { className: "na-colors" },
-      [
-        ...COLOR_SWATCHES.map((hex) => {
-          const sw = h("button", {
-            type: "button",
-            className: "na-swatch",
-            "data-color": hex,
-            title: hex,
-            style: { background: hex },
-          });
-          sw.addEventListener("click", () => {
-            cfg.color = hex;
-            syncPanelInputs();
-            applyStyles();
-            saveConfig();
-          });
-          refs.swatches.push(sw);
-          return sw;
-        }),
-        colorPicker,
-      ]
-    );
-    const colorSec = h("div", { className: "na-sec" }, [
-      h("div", { className: "na-label-row" }, [h("span", { text: "Màu chữ" })]),
-      colorRow,
+    const colorRow = h("div", { className: "na-colors" }, [
+      ...COLOR_SWATCHES.map((hex) => {
+        const sw = h("button", {
+          type: "button",
+          className: "na-swatch",
+          "data-color": hex,
+          title: hex,
+          style: { background: hex },
+        });
+        sw.addEventListener("click", () => {
+          cfg.color = hex;
+          syncPanelInputs();
+          applyStyles();
+          saveConfig();
+        });
+        refs.swatches.push(sw);
+        return sw;
+      }),
+      colorPicker,
     ]);
 
-    // Shadow / Glow
     const shadowSelect = h("select", { className: "na-select" }, [
       h("option", { value: "glow", text: "Phát sáng MV Glow" }),
       h("option", { value: "neon", text: "Neon Cyan Night" }),
@@ -980,7 +1333,6 @@
     });
     refs.shadowSelect = shadowSelect;
 
-    // Animation
     const animSelect = h("select", { className: "na-select" }, [
       h("option", { value: "slide_blur", text: "Trượt lên + Mờ dần (MV)" }),
       h("option", { value: "fade", text: "Fade nhẹ nhàng" }),
@@ -1011,13 +1363,23 @@
     });
 
     [
-      togglesSec,
-      presetsSec,
+      h("div", { className: "na-sec" }, [tEnabled.row, tPrev.row, tNext.row, tItalic.row, tUpper.row]),
+      h("div", { className: "na-sec" }, [
+        h("div", { className: "na-label-row" }, [h("span", { text: "KIỂU MẪU MV CÓ SẴN" })]),
+        presetGrid,
+      ]),
       rSize.sec,
       rBottom.sec,
-      fontSec,
+      h("div", { className: "na-sec" }, [
+        h("div", { className: "na-label-row" }, [h("span", { text: "Font chữ" })]),
+        fontSelect,
+        customFontInput,
+      ]),
       rWeight.sec,
-      colorSec,
+      h("div", { className: "na-sec" }, [
+        h("div", { className: "na-label-row" }, [h("span", { text: "Màu chữ" })]),
+        colorRow,
+      ]),
       rBg.sec,
       rBlur.sec,
       h("div", { className: "na-sec" }, [
@@ -1031,17 +1393,61 @@
       h("div", { className: "na-btn-row" }, [btnToggleCC, btnReset]),
     ].forEach((n) => styleView.appendChild(n));
 
-    // --- TAB 2: SYNCED MUSIC LYRICS (LRCLIB) ---
+    // --- TAB 2: LYRICS (SMART LRCLIB + DESCRIPTION + SRT/VTT/LRC FILE) ---
     const lyricQuery = h("input", {
       type: "text",
       className: "na-input",
-      placeholder: "Nhập Tên bài + Ca sĩ (vd: Chạy Ngay Đi Sơn Tùng)...",
+      placeholder: "Nhập Tên bài + Ca sĩ...",
     });
     const lyricSearchBtn = h("button", { type: "button", className: "na-btn na-primary", text: "Tìm lời" });
-    const lyricClearBtn = h("button", { type: "button", className: "na-btn", text: "Dùng lại CC YTB" });
+    const lyricClearBtn = h("button", { type: "button", className: "na-btn", text: "Dùng CC YTB" });
+
+    const fileInput = h("input", {
+      type: "file",
+      accept: ".srt,.vtt,.lrc,.txt",
+      style: { display: "none" },
+    });
+    const btnLoadFile = h("button", { type: "button", className: "na-btn", text: "Nạp file .SRT / .LRC" });
+    const btnScanDesc = h("button", { type: "button", className: "na-btn", text: "Quét Mô tả YTB" });
+
+    btnLoadFile.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const video = getVideo();
+        const dur = video && Number.isFinite(video.duration) ? video.duration : 0;
+        const cues = parseAnySubtitle(String(reader.result || ""), dur);
+        if (cues.length === 0) {
+          refs.lyricStatus.textContent = "Không đọc được phụ đề từ file này (.srt / .vtt / .lrc).";
+          return;
+        }
+        loadTimedCues(cues, `Đã nạp file "${f.name}" (${cues.length} dòng phụ đề).`);
+      };
+      reader.readAsText(f, "utf-8");
+      fileInput.value = "";
+    });
+
+    btnScanDesc.addEventListener("click", () => {
+      const rawDesc = extractDescriptionLyrics();
+      if (!rawDesc) {
+        refs.lyricStatus.textContent = "Video này không có mô tả hoặc chưa tải xong phần Mô tả.";
+        return;
+      }
+      const video = getVideo();
+      const dur = video && Number.isFinite(video.duration) ? video.duration : 0;
+      const cues = parseAnySubtitle(rawDesc, dur);
+      if (cues.length < 3) {
+        refs.lyricStatus.textContent = "Không thấy lời bài hát trong Mô tả YouTube — thử tab AI Live Sub!";
+        return;
+      }
+      loadTimedCues(cues, `Đã đọc ${cues.length} dòng lời từ Mô tả YouTube (kéo Độ trễ nếu cần căn nhịp).`);
+    });
+
     const lyricStatus = h("div", {
       className: "na-lyric-status",
-      text: "Dùng khi MV nhạc không có CC YouTube — tự kéo lời đồng bộ theo giây từ kho LRCLIB miễn phí.",
+      text: "Tìm lời đồng bộ LRCLIB, quét Mô tả YouTube, hoặc nạp file .srt/.vtt/.lrc từ máy.",
     });
     const lyricList = h("div", { className: "na-lyric-list" });
 
@@ -1053,12 +1459,11 @@
     });
     lyricSearchBtn.addEventListener("click", () => runLyricsSearch(lyricQuery.value));
     lyricClearBtn.addEventListener("click", () => {
-      syncedLyrics = null;
-      activeTrackMeta = null;
+      timedCues = null;
       lyricOffsetSec = 0;
       lastSyncedIdx = -2;
       syncPanelInputs();
-      refs.lyricStatus.textContent = "Đã tắt lời LRCLIB — đang đọc lại phụ đề CC gốc của YouTube.";
+      refs.lyricStatus.textContent = "Đã quay về phụ đề CC gốc của YouTube.";
       updateSubtitleTick();
     });
 
@@ -1097,9 +1502,10 @@
 
     [
       h("div", { className: "na-sec" }, [
-        h("div", { className: "na-label-row" }, [h("span", { text: "TÌM LỜI BÀI HÁT ĐỒNG BỘ (.LRC)" })]),
+        h("div", { className: "na-label-row" }, [h("span", { text: "TÌM LỜI ĐỒNG BỘ HOẶC NẠP FILE" })]),
         lyricQuery,
         h("div", { className: "na-btn-row" }, [lyricSearchBtn, lyricClearBtn]),
+        h("div", { className: "na-btn-row" }, [btnLoadFile, btnScanDesc, fileInput]),
         lyricStatus,
         lyricList,
       ]),
@@ -1107,14 +1513,110 @@
       h("div", { className: "na-btn-row" }, [btnBack05, btnZero, btnFwd05]),
     ].forEach((n) => lyricsView.appendChild(n));
 
+    // --- TAB 3: CLOUD AI LIVE SUB (GROQ WHISPER — 0 MB DOWNLOAD) ---
+    const groqKeyInput = h("input", {
+      type: "password",
+      className: "na-input",
+      placeholder: "Dán Groq API Key miễn phí (gsk_...)...",
+    });
+    const btnSaveKey = h("button", { type: "button", className: "na-btn na-primary", text: "Lưu Key" });
+    const btnClearKey = h("button", { type: "button", className: "na-btn", text: "Xóa Key" });
+    btnSaveKey.addEventListener("click", () => {
+      const k = groqKeyInput.value.trim();
+      if (!k) {
+        setAiPill("Key đang trống — lấy key miễn phí tại console.groq.com/keys", "err");
+        return;
+      }
+      aiHasKey = true;
+      safeStorageSet({ groqApiKey: k });
+      groqKeyInput.value = "";
+      groqKeyInput.placeholder = "Đã lưu Groq API Key (bảo mật cục bộ)";
+      setAiPill("Đã lưu Groq Key! Bấm nút bên dưới để AI tự nghe video & tạo sub.", "idle");
+    });
+    btnClearKey.addEventListener("click", () => {
+      stopAiLiveSub();
+      aiHasKey = false;
+      safeStorageSet({ groqApiKey: "" });
+      groqKeyInput.value = "";
+      groqKeyInput.placeholder = "Dán Groq API Key miễn phí (gsk_...)...";
+      setAiPill("Đã xóa Groq API Key.", "idle");
+    });
+
+    const aiLangSelect = h("select", { className: "na-select" }, [
+      h("option", { value: "auto", text: "Tự nhận diện ngôn ngữ (Auto)" }),
+      h("option", { value: "vi", text: "Tiếng Việt (vi)" }),
+      h("option", { value: "en", text: "Tiếng Anh (en)" }),
+      h("option", { value: "ja", text: "Tiếng Nhật (ja)" }),
+      h("option", { value: "ko", text: "Tiếng Hàn (ko)" }),
+      h("option", { value: "zh", text: "Tiếng Trung (zh)" }),
+    ]);
+    aiLangSelect.addEventListener("change", () => {
+      aiLanguage = aiLangSelect.value;
+      safeStorageSet({ groqAiLang: aiLanguage });
+    });
+
+    const aiChunkSelect = h("select", { className: "na-select" }, [
+      h("option", { value: "3500", text: "3.5 giây / câu (Phản hồi nhanh)" }),
+      h("option", { value: "4500", text: "4.5 giây / câu (Cân bằng — Khuyên dùng)" }),
+      h("option", { value: "6500", text: "6.5 giây / câu (Câu dài, tiết kiệm quota)" }),
+    ]);
+    aiChunkSelect.addEventListener("change", () => {
+      aiChunkMs = Number(aiChunkSelect.value) || 4500;
+      safeStorageSet({ groqAiChunkMs: aiChunkMs });
+    });
+
+    const aiToggleBtn = h("button", {
+      type: "button",
+      className: "na-btn na-primary",
+      text: "Bắt đầu AI Nghe & Tạo Sub",
+      style: { width: "100%", padding: "9px 12px" },
+    });
+    aiToggleBtn.addEventListener("click", () => {
+      if (aiActive) stopAiLiveSub("Đã dừng AI Live Sub.");
+      else startAiLiveSub();
+    });
+
+    const aiPill = h("div", {
+      className: "na-ai-pill",
+      text: "Dùng Groq Whisper Cloud miễn phí (0 tải model) cho mọi video không có CC.",
+    });
+
+    refs.groqKeyInput = groqKeyInput;
+    refs.aiLangSelect = aiLangSelect;
+    refs.aiChunkSelect = aiChunkSelect;
+    refs.aiToggleBtn = aiToggleBtn;
+    refs.aiPill = aiPill;
+
+    [
+      h("div", { className: "na-sec" }, [
+        h("div", { className: "na-label-row" }, [h("span", { text: "GROQ WHISPER API (MIỄN PHÍ — 0 MB TẢI)" })]),
+        h("div", {
+          className: "na-lyric-status",
+          style: { marginTop: "0", marginBottom: "6px" },
+          text: "Tạo key miễn phí 30 giây tại console.groq.com/keys → dán vào đây (chỉ lưu trên trình duyệt máy bạn). AI sẽ tự nghe âm thanh YouTube & hiện sub ngay cả với rap underground không có CC.",
+        }),
+        groqKeyInput,
+        h("div", { className: "na-btn-row" }, [btnSaveKey, btnClearKey]),
+      ]),
+      h("div", { className: "na-sec" }, [
+        h("div", { className: "na-label-row" }, [h("span", { text: "Ngôn ngữ giọng nói / bài hát" })]),
+        aiLangSelect,
+      ]),
+      h("div", { className: "na-sec" }, [
+        h("div", { className: "na-label-row" }, [h("span", { text: "Tốc độ cắt câu âm thanh" })]),
+        aiChunkSelect,
+      ]),
+      h("div", { className: "na-sec" }, [aiToggleBtn, aiPill]),
+    ].forEach((n) => aiView.appendChild(n));
+
     panelEl = h("div", { id: "nullad-sub-panel" }, [
       header,
-      h("div", { className: "na-tabs" }, [tabStyleBtn, tabLyricsBtn]),
+      h("div", { className: "na-tabs" }, [tabStyleBtn, tabLyricsBtn, tabAiBtn]),
       styleView,
       lyricsView,
+      aiView,
     ]);
 
-    // Block clicks & hotkeys from leaking into YouTube player while adjusting settings
     ["click", "mousedown", "mouseup", "dblclick", "keydown", "keyup", "keypress", "wheel"].forEach(
       (evName) => {
         panelEl.addEventListener(evName, (e) => e.stopPropagation());
@@ -1168,16 +1670,22 @@
       refs.offset.range.value = String(lyricOffsetSec);
       refs.offset.valSpan.textContent = `${lyricOffsetSec >= 0 ? "+" : ""}${lyricOffsetSec.toFixed(1)}s`;
     }
+    if (refs.aiLangSelect) refs.aiLangSelect.value = aiLanguage;
+    if (refs.aiChunkSelect) refs.aiChunkSelect.value = String(aiChunkMs);
+    if (refs.groqKeyInput && aiHasKey) {
+      refs.groqKeyInput.placeholder = "Đã lưu Groq API Key (bảo mật cục bộ)";
+    }
   }
 
   function mountIfReady() {
     if (location.href !== lastUrl) {
       lastUrl = location.href;
+      stopAiLiveSub("Chuyển video — bấm Bắt đầu nếu muốn AI nghe bài mới.");
       currentText = "";
       prevText = "";
       nextText = "";
-      syncedLyrics = null;
-      activeTrackMeta = null;
+      showingPreview = false;
+      timedCues = null;
       lyricOffsetSec = 0;
       lastSyncedIdx = -2;
       if (refs.lyricQuery) refs.lyricQuery.value = "";
@@ -1208,6 +1716,10 @@
     }
   });
 
+  window.addEventListener("beforeunload", () => {
+    stopAiLiveSub();
+  });
+
   if (extAlive() && chrome.storage && chrome.storage.onChanged) {
     try {
       chrome.storage.onChanged.addListener((changes, area) => {
@@ -1218,6 +1730,10 @@
           syncPanelInputs();
           updateSubtitleTick();
         }
+        if (changes.groqApiKey) {
+          aiHasKey = Boolean(String(changes.groqApiKey.newValue || "").trim());
+          syncPanelInputs();
+        }
         if (changes.openMvPanelToken && !document.hidden) {
           mountIfReady();
           togglePanel(true);
@@ -1226,12 +1742,23 @@
     } catch (_) {}
   }
 
-  safeStorageGet({ mvSubConfig: DEFAULT_SUB_CONFIG }, (res) => {
-    cfg = { ...DEFAULT_SUB_CONFIG, ...(res.mvSubConfig || {}) };
-    mountIfReady();
-    setInterval(() => {
+  safeStorageGet(
+    {
+      mvSubConfig: DEFAULT_SUB_CONFIG,
+      groqApiKey: "",
+      groqAiLang: "auto",
+      groqAiChunkMs: 4500,
+    },
+    (res) => {
+      cfg = { ...DEFAULT_SUB_CONFIG, ...(res.mvSubConfig || {}) };
+      aiHasKey = Boolean(String(res.groqApiKey || "").trim());
+      aiLanguage = res.groqAiLang || "auto";
+      aiChunkMs = Number(res.groqAiChunkMs) || 4500;
       mountIfReady();
-      updateSubtitleTick();
-    }, 140);
-  });
+      setInterval(() => {
+        mountIfReady();
+        updateSubtitleTick();
+      }, 140);
+    }
+  );
 })();
