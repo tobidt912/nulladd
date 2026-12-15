@@ -158,11 +158,13 @@
   let lyricOffsetSec = 0;
   let lastSyncedIdx = -2;
 
-  // Groq Cloud AI Live Sub state
+  // Cloud AI Live Sub state (Google Gemini Free / Groq Whisper Free)
   let aiActive = false;
+  let aiProvider = "gemini";
   let aiLanguage = "auto";
   let aiChunkMs = 4500;
-  let aiHasKey = false;
+  let hasGeminiKey = false;
+  let hasGroqKey = false;
   let aiAudioStream = null;
   let aiAudioCtx = null;
   let aiAnalyser = null;
@@ -817,7 +819,8 @@
         const audioBase64 = await blobToBase64(blob);
         safeSendMessage(
           {
-            type: "NULLAD_GROQ_TRANSCRIBE",
+            type: "NULLAD_AI_TRANSCRIBE",
+            provider: aiProvider,
             audioBase64,
             mimeType: blob.type || "audio/webm",
             language: aiLanguage,
@@ -825,15 +828,16 @@
           (res) => {
             if (!aiActive) return;
             if (!res || !res.ok) {
-              const errMsg = (res && res.error) || "Lỗi Groq API";
+              const errMsg = (res && res.error) || "Lỗi AI API";
               setAiPill(`Lỗi AI: ${errMsg}`, "err");
-              if (res && (res.status === 401 || res.status === 403)) {
+              if (res && (res.status === 400 || res.status === 401 || res.status === 403)) {
                 stopAiLiveSub();
-                setAiPill("Groq API Key không hợp lệ — kiểm tra lại key.", "err");
+                setAiPill(`API Key lỗi (${res.status}): ${errMsg}`, "err");
               }
               return;
             }
-            setAiPill(`Đang nghe & tạo sub live (Groq Whisper${res.language ? ` • ${res.language}` : ""})`, "live");
+            const label = aiProvider === "gemini" ? "Gemini Flash" : "Groq Whisper";
+            setAiPill(`Đang nghe & tạo sub live (${label}${res.language ? ` • ${res.language}` : ""})`, "live");
             if (res.text && res.text !== aiLastText) {
               if (aiLastText) aiPrevText = aiLastText;
               aiLastText = res.text;
@@ -859,9 +863,17 @@
     }, aiChunkMs);
   }
 
+  function currentAiHasKey() {
+    return aiProvider === "gemini" ? hasGeminiKey : hasGroqKey;
+  }
+
   function startAiLiveSub() {
-    if (!aiHasKey) {
-      setAiPill("Hãy dán Groq API Key miễn phí (console.groq.com/keys) rồi bấm Lưu Key trước.", "err");
+    if (!currentAiHasKey()) {
+      const hint =
+        aiProvider === "gemini"
+          ? "Hãy lấy Google Gemini Key miễn phí 1 click tại aistudio.google.com/apikey rồi dán vào bấm Lưu Key."
+          : "Hãy dán Groq API Key miễn phí (console.groq.com/keys) rồi bấm Lưu Key trước.";
+      setAiPill(hint, "err");
       return;
     }
     const video = getVideo();
@@ -1513,33 +1525,77 @@
       h("div", { className: "na-btn-row" }, [btnBack05, btnZero, btnFwd05]),
     ].forEach((n) => lyricsView.appendChild(n));
 
-    // --- TAB 3: CLOUD AI LIVE SUB (GROQ WHISPER — 0 MB DOWNLOAD) ---
-    const groqKeyInput = h("input", {
+    // --- TAB 3: CLOUD AI LIVE SUB (GOOGLE GEMINI FREE / GROQ WHISPER FREE — 0 MB DOWNLOAD) ---
+    const aiProviderSelect = h("select", { className: "na-select" }, [
+      h("option", { value: "gemini", text: "Google Gemini Flash (Miễn phí — aistudio.google.com)" }),
+      h("option", { value: "groq", text: "Groq Whisper Turbo (Miễn phí — console.groq.com)" }),
+    ]);
+    const aiKeyHint = h("div", {
+      className: "na-lyric-status",
+      style: { marginTop: "4px", marginBottom: "6px" },
+      text: "Lấy key miễn phí 1 click bằng Gmail tại aistudio.google.com/apikey → dán vào đây (chỉ lưu cục bộ trên máy bạn).",
+    });
+    const aiKeyInput = h("input", {
       type: "password",
       className: "na-input",
-      placeholder: "Dán Groq API Key miễn phí (gsk_...)...",
+      placeholder: "Dán Google Gemini API Key (AIza...)...",
     });
+
+    function refreshAiProviderUI() {
+      const isGem = aiProvider === "gemini";
+      aiKeyHint.textContent = isGem
+        ? "Khuyên dùng ở VN: lấy key miễn phí 1 click bằng Gmail tại aistudio.google.com/apikey (nghe rap Việt & tiếng Việt cực chuẩn)."
+        : "Lấy key miễn phí tại console.groq.com/keys (chạy Whisper Turbo siêu nhanh).";
+      if (currentAiHasKey()) {
+        aiKeyInput.placeholder = isGem
+          ? "Đã lưu Google Gemini Key (bảo mật cục bộ)"
+          : "Đã lưu Groq API Key (bảo mật cục bộ)";
+      } else {
+        aiKeyInput.placeholder = isGem
+          ? "Dán Google Gemini API Key (AIza...)..."
+          : "Dán Groq API Key (gsk_...)...";
+      }
+    }
+
+    aiProviderSelect.addEventListener("change", () => {
+      stopAiLiveSub();
+      aiProvider = aiProviderSelect.value;
+      safeStorageSet({ aiProvider });
+      aiKeyInput.value = "";
+      refreshAiProviderUI();
+    });
+
     const btnSaveKey = h("button", { type: "button", className: "na-btn na-primary", text: "Lưu Key" });
     const btnClearKey = h("button", { type: "button", className: "na-btn", text: "Xóa Key" });
     btnSaveKey.addEventListener("click", () => {
-      const k = groqKeyInput.value.trim();
+      const k = aiKeyInput.value.trim();
       if (!k) {
-        setAiPill("Key đang trống — lấy key miễn phí tại console.groq.com/keys", "err");
+        setAiPill("Key đang trống — dán API Key vào ô trên rồi bấm Lưu Key.", "err");
         return;
       }
-      aiHasKey = true;
-      safeStorageSet({ groqApiKey: k });
-      groqKeyInput.value = "";
-      groqKeyInput.placeholder = "Đã lưu Groq API Key (bảo mật cục bộ)";
-      setAiPill("Đã lưu Groq Key! Bấm nút bên dưới để AI tự nghe video & tạo sub.", "idle");
+      if (aiProvider === "gemini") {
+        hasGeminiKey = true;
+        safeStorageSet({ geminiApiKey: k });
+      } else {
+        hasGroqKey = true;
+        safeStorageSet({ groqApiKey: k });
+      }
+      aiKeyInput.value = "";
+      refreshAiProviderUI();
+      setAiPill("Đã lưu API Key! Bấm nút bên dưới để AI tự nghe video & tạo sub.", "idle");
     });
     btnClearKey.addEventListener("click", () => {
       stopAiLiveSub();
-      aiHasKey = false;
-      safeStorageSet({ groqApiKey: "" });
-      groqKeyInput.value = "";
-      groqKeyInput.placeholder = "Dán Groq API Key miễn phí (gsk_...)...";
-      setAiPill("Đã xóa Groq API Key.", "idle");
+      if (aiProvider === "gemini") {
+        hasGeminiKey = false;
+        safeStorageSet({ geminiApiKey: "" });
+      } else {
+        hasGroqKey = false;
+        safeStorageSet({ groqApiKey: "" });
+      }
+      aiKeyInput.value = "";
+      refreshAiProviderUI();
+      setAiPill("Đã xóa API Key.", "idle");
     });
 
     const aiLangSelect = h("select", { className: "na-select" }, [
@@ -1578,10 +1634,12 @@
 
     const aiPill = h("div", {
       className: "na-ai-pill",
-      text: "Dùng Groq Whisper Cloud miễn phí (0 tải model) cho mọi video không có CC.",
+      text: "AI Cloud miễn phí (0 tải model) — nghe trực tiếp mọi video không có CC.",
     });
 
-    refs.groqKeyInput = groqKeyInput;
+    refs.aiProviderSelect = aiProviderSelect;
+    refs.refreshAiProviderUI = refreshAiProviderUI;
+    refs.groqKeyInput = aiKeyInput;
     refs.aiLangSelect = aiLangSelect;
     refs.aiChunkSelect = aiChunkSelect;
     refs.aiToggleBtn = aiToggleBtn;
@@ -1589,13 +1647,10 @@
 
     [
       h("div", { className: "na-sec" }, [
-        h("div", { className: "na-label-row" }, [h("span", { text: "GROQ WHISPER API (MIỄN PHÍ — 0 MB TẢI)" })]),
-        h("div", {
-          className: "na-lyric-status",
-          style: { marginTop: "0", marginBottom: "6px" },
-          text: "Tạo key miễn phí 30 giây tại console.groq.com/keys → dán vào đây (chỉ lưu trên trình duyệt máy bạn). AI sẽ tự nghe âm thanh YouTube & hiện sub ngay cả với rap underground không có CC.",
-        }),
-        groqKeyInput,
+        h("div", { className: "na-label-row" }, [h("span", { text: "CHỌN NGUỒN AI CLOUD MIỄN PHÍ" })]),
+        aiProviderSelect,
+        aiKeyHint,
+        aiKeyInput,
         h("div", { className: "na-btn-row" }, [btnSaveKey, btnClearKey]),
       ]),
       h("div", { className: "na-sec" }, [
@@ -1670,11 +1725,10 @@
       refs.offset.range.value = String(lyricOffsetSec);
       refs.offset.valSpan.textContent = `${lyricOffsetSec >= 0 ? "+" : ""}${lyricOffsetSec.toFixed(1)}s`;
     }
+    if (refs.aiProviderSelect) refs.aiProviderSelect.value = aiProvider;
     if (refs.aiLangSelect) refs.aiLangSelect.value = aiLanguage;
     if (refs.aiChunkSelect) refs.aiChunkSelect.value = String(aiChunkMs);
-    if (refs.groqKeyInput && aiHasKey) {
-      refs.groqKeyInput.placeholder = "Đã lưu Groq API Key (bảo mật cục bộ)";
-    }
+    if (refs.refreshAiProviderUI) refs.refreshAiProviderUI();
   }
 
   function mountIfReady() {
@@ -1730,8 +1784,12 @@
           syncPanelInputs();
           updateSubtitleTick();
         }
+        if (changes.geminiApiKey) {
+          hasGeminiKey = Boolean(String(changes.geminiApiKey.newValue || "").trim());
+          syncPanelInputs();
+        }
         if (changes.groqApiKey) {
-          aiHasKey = Boolean(String(changes.groqApiKey.newValue || "").trim());
+          hasGroqKey = Boolean(String(changes.groqApiKey.newValue || "").trim());
           syncPanelInputs();
         }
         if (changes.openMvPanelToken && !document.hidden) {
@@ -1745,13 +1803,17 @@
   safeStorageGet(
     {
       mvSubConfig: DEFAULT_SUB_CONFIG,
+      aiProvider: "gemini",
+      geminiApiKey: "",
       groqApiKey: "",
       groqAiLang: "auto",
       groqAiChunkMs: 4500,
     },
     (res) => {
       cfg = { ...DEFAULT_SUB_CONFIG, ...(res.mvSubConfig || {}) };
-      aiHasKey = Boolean(String(res.groqApiKey || "").trim());
+      aiProvider = res.aiProvider || "gemini";
+      hasGeminiKey = Boolean(String(res.geminiApiKey || "").trim());
+      hasGroqKey = Boolean(String(res.groqApiKey || "").trim());
       aiLanguage = res.groqAiLang || "auto";
       aiChunkMs = Number(res.groqAiChunkMs) || 4500;
       mountIfReady();

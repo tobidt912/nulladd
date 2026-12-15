@@ -188,6 +188,121 @@ function base64ToUint8Array(b64) {
   return bytes;
 }
 
+async function transcribeWithGemini(msg, apiKey) {
+  const audioBase64 = msg.audioBase64;
+  const mime = (msg.mimeType || "audio/webm").split(";")[0].trim();
+  const lang = String(msg.language || "auto").trim();
+  const langHint =
+    lang === "vi"
+      ? "The speaker/singer is likely speaking or rapping in Vietnamese (or Vietnamese mixed with English)."
+      : lang === "en"
+        ? "The speaker/singer is using English."
+        : lang === "ja"
+          ? "The speaker/singer is using Japanese."
+          : lang === "ko"
+            ? "The speaker/singer is using Korean."
+            : lang === "zh"
+              ? "The speaker/singer is using Chinese."
+              : "Keep the exact original language spoken/sung.";
+
+  const prompt =
+    `Transcribe ONLY the exact spoken words or sung lyrics in this short audio clip verbatim. ${langHint} ` +
+    `If there is only instrumental music, beat, noise, or silence with no clear voice, output exactly: [SILENCE]. ` +
+    `Output plain text only, no timestamps, no labels, no quotes, no explanation.`;
+
+  const body = JSON.stringify({
+    contents: [
+      {
+        parts: [
+          { text: prompt },
+          { inline_data: { mime_type: mime, data: audioBase64 } },
+        ],
+      },
+    ],
+    generationConfig: {
+      temperature: 0.0,
+      maxOutputTokens: 120,
+    },
+  });
+
+  const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
+  let lastErr = "Gemini API lỗi";
+  let lastStatus = 0;
+
+  for (const model of models) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 14000);
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      lastStatus = resp.status;
+
+      if (!resp.ok) {
+        let detail = `HTTP ${resp.status}`;
+        try {
+          const errJson = await resp.json();
+          if (errJson && errJson.error && errJson.error.message) {
+            detail = errJson.error.message;
+          }
+        } catch (_) {}
+        lastErr = detail;
+        if (resp.status === 404) continue; // Try fallback model
+        return { ok: false, status: resp.status, error: detail };
+      }
+
+      const data = await resp.json();
+      const raw = (
+        data &&
+        data.candidates &&
+        data.candidates[0] &&
+        data.candidates[0].content &&
+        Array.isArray(data.candidates[0].content.parts)
+          ? data.candidates[0].content.parts.map((p) => p.text || "").join(" ")
+          : ""
+      )
+        .replace(/\s+/g, " ")
+        .trim();
+
+      if (!raw || /\[SILENCE\]/i.test(raw) || WHISPER_HALLUCINATION_RE.test(raw)) {
+        return { ok: true, text: "", language: lang === "auto" ? "Gemini" : lang };
+      }
+      return { ok: true, text: raw, language: lang === "auto" ? "Gemini" : lang };
+    } catch (err) {
+      lastErr = String(err);
+    }
+  }
+
+  return { ok: false, status: lastStatus, error: lastErr };
+}
+
+async function transcribeAudio(msg) {
+  const saved = await storageGet({
+    aiProvider: "gemini",
+    geminiApiKey: "",
+    groqApiKey: "",
+  });
+  const provider = msg.provider || saved.aiProvider || "gemini";
+  if (!msg.audioBase64 || typeof msg.audioBase64 !== "string") {
+    return { ok: false, error: "Không có dữ liệu âm thanh." };
+  }
+
+  if (provider === "gemini") {
+    const key = String(saved.geminiApiKey || "").trim();
+    if (!key) {
+      return { ok: false, error: "Chưa nhập Google Gemini API Key (lấy miễn phí 1 click tại aistudio.google.com/apikey)." };
+    }
+    return transcribeWithGemini(msg, key);
+  }
+
+  return transcribeWithGroq(msg);
+}
+
 async function transcribeWithGroq(msg) {
   const saved = await storageGet({ groqApiKey: "" });
   const apiKey = String(saved.groqApiKey || "").trim();
@@ -291,8 +406,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     searchLrclibLyrics(msg.query, msg.artist, msg.duration).then((res) => sendResponse(res));
     return true;
   }
-  if (msg.type === "NULLAD_GROQ_TRANSCRIBE") {
-    transcribeWithGroq(msg).then((res) => sendResponse(res));
+  if (msg.type === "NULLAD_GROQ_TRANSCRIBE" || msg.type === "NULLAD_AI_TRANSCRIBE") {
+    transcribeAudio(msg).then((res) => sendResponse(res));
     return true;
   }
   return false;
