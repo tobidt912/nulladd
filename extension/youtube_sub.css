@@ -264,8 +264,8 @@
 
 .na-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
   margin-bottom: 12px;
 }
 
@@ -284,34 +284,6 @@
   background: #fafafa;
   color: #09090b;
   border-color: #ffffff;
-}
-
-.na-ai-pill {
-  display: block;
-  padding: 6px 10px;
-  border-radius: 8px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.45;
-  background: #16161d;
-  border: 1px solid #2a2a35;
-  color: #d4d4d8;
-  margin-top: 8px;
-  width: 100%;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.na-ai-pill.na-live {
-  background: rgba(5, 46, 22, 0.72);
-  border-color: #166534;
-  color: #86efac;
-}
-
-.na-ai-pill.na-err {
-  background: rgba(69, 10, 10, 0.72);
-  border-color: #991b1b;
-  color: #fca5a5;
 }
 
 .na-tag-group {
