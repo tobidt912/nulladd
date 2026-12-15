@@ -645,8 +645,21 @@
     return true;
   }
 
+  const YT_NOISE_TAG_RE =
+    /[\[(]\s*(?:âm\s*nhạc|tiếng\s*nhạc|nhạc\s*nền|nhạc|vỗ\s*tay|tiếng\s*vỗ\s*tay|tiếng\s*cười|cười|hoan\s*hô|music|applause|laughter|cheering|instrumental|singing|[♪♫🎵🎶\s]+)\s*[\])]/gi;
+
   function normalizeLine(s) {
-    return String(s || "").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\s+/g, " ").trim();
+    let txt = String(s || "").replace(/[\u200B-\u200D\uFEFF]/g, "");
+    try {
+      txt = txt.normalize("NFC");
+    } catch (_) {}
+    return txt.replace(/\s+/g, " ").trim();
+  }
+
+  function cleanYouTubeNoiseLine(s) {
+    const cleaned = normalizeLine(normalizeLine(s).replace(YT_NOISE_TAG_RE, " "));
+    if (!cleaned || /^[♪♫🎵🎶\s.,!?…-]+$/.test(cleaned)) return "";
+    return cleaned;
   }
 
   function isWindowHidden(win) {
@@ -665,13 +678,13 @@
       const out = [];
       visualLines.forEach((vl) => {
         const segs = vl.querySelectorAll(".ytp-caption-segment");
-        const txt = normalizeLine(Array.from(segs).map((s) => s.textContent || "").join(" "));
+        const txt = cleanYouTubeNoiseLine(Array.from(segs).map((s) => s.textContent || "").join(" "));
         if (txt) out.push(txt);
       });
       return out;
     }
     const segs = root.querySelectorAll(".ytp-caption-segment");
-    const joined = normalizeLine(Array.from(segs).map((s) => s.textContent || "").join(" "));
+    const joined = cleanYouTubeNoiseLine(Array.from(segs).map((s) => s.textContent || "").join(" "));
     return joined ? [joined] : [];
   }
 
