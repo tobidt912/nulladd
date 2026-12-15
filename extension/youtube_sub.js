@@ -265,9 +265,13 @@
   // --- Universal Subtitle Parsers: LRC, SRT, VTT, and YouTube Description ---
   function parseLrc(lrcText) {
     if (!lrcText || typeof lrcText !== "string") return [];
+    const normalized = lrcText.replace(
+      /\[(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?)\s*(?:[-–—]|-->|->|→)\s*\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?\]/g,
+      "[$1]"
+    );
     const lines = [];
     const tagRe = /\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
-    for (const raw of lrcText.split(/\r?\n/)) {
+    for (const raw of normalized.split(/\r?\n/)) {
       const timestamps = [];
       let m;
       tagRe.lastIndex = 0;
@@ -1695,14 +1699,17 @@
 
     function refreshAiProviderUI() {
       const isGem = aiProvider === "gemini";
-      aiKeyHint.textContent = isGem
-        ? "Khuyên dùng ở VN: lấy key miễn phí 1 click bằng Gmail tại aistudio.google.com/apikey (nghe rap Việt & tiếng Việt cực chuẩn)."
-        : "Lấy key miễn phí tại console.groq.com/keys (chạy Whisper Turbo siêu nhanh).";
       if (currentAiHasKey()) {
+        aiKeyHint.textContent = isGem
+          ? "Đã lưu Gemini Key cục bộ (tự dò & chạy model Flash mới nhất)."
+          : "Đã lưu Groq API Key cục bộ (Whisper Large v3 Turbo).";
         aiKeyInput.placeholder = isGem
           ? "Đã lưu Google Gemini Key (bảo mật cục bộ)"
           : "Đã lưu Groq API Key (bảo mật cục bộ)";
       } else {
+        aiKeyHint.textContent = isGem
+          ? "Khuyên dùng ở VN: lấy key miễn phí 1 click bằng Gmail tại aistudio.google.com/apikey."
+          : "Lấy key miễn phí tại console.groq.com/keys (chạy Whisper Turbo).";
         aiKeyInput.placeholder = isGem
           ? "Dán Google Gemini API Key (AIza...)..."
           : "Dán Groq API Key (gsk_...)...";

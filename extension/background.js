@@ -188,6 +188,231 @@ function base64ToUint8Array(b64) {
   return bytes;
 }
 
+const GEMINI_SAFETY_NONE = [
+  { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
+  { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
+  { category: "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold: "BLOCK_NONE" },
+  { category: "HARM_CATEGORY_DANGEROUS_CONTENT", threshold: "BLOCK_NONE" },
+];
+
+const GEMINI_FALLBACK_MODELS = [
+  "gemini-flash-latest",
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-flash-lite-latest",
+];
+
+const GEMINI_EXCLUDE_RE =
+  /(embedding|imagen|veo|lyria|chirp|aqa|tts|audio-dialog|native-audio|-live\b|image|robotics|computer-use|deep-research|gemma|learnlm|tuned|bisect|gemini-1\.|gemini-2\.0)/i;
+
+let geminiModelCache = { keyTail: "", models: null, fetchedAt: 0 };
+
+function scoreGeminiModel(id) {
+  const lower = String(id || "").toLowerCase();
+  const isFlash = lower.includes("flash");
+  const isLite = lower.includes("lite");
+  const isPro = lower.includes("pro");
+  const isLatest = lower.includes("latest");
+  const isPreview = lower.includes("preview") || lower.includes("exp");
+  const isDated = /-\d{2}-\d{2}$|-\d{3}$/.test(lower);
+
+  let score = isFlash ? (isLite ? 8000 : 10000) : isPro ? 4000 : 1000;
+  const verMatch = lower.match(/^gemini-(\d+)(?:\.(\d+))?/);
+  if (verMatch) {
+    const major = parseInt(verMatch[1], 10) || 0;
+    const minor = parseInt(verMatch[2] || "0", 10) || 0;
+    score += (major * 100 + minor) * 10;
+  } else if (isLatest) {
+    score += 3200;
+  }
+  if (isDated) score -= 80;
+  if (isPreview) score -= 40;
+  return score;
+}
+
+async function discoverGeminiModels(apiKey) {
+  const keyTail = apiKey.slice(-8);
+  const now = Date.now();
+  if (
+    geminiModelCache.models &&
+    geminiModelCache.keyTail === keyTail &&
+    now - geminiModelCache.fetchedAt < 30 * 60 * 1000
+  ) {
+    return { ok: true, models: geminiModelCache.models };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}&pageSize=100`,
+      { signal: controller.signal }
+    );
+
+    if (!resp.ok) {
+      let detail = `HTTP ${resp.status}`;
+      try {
+        const errJson = await resp.json();
+        if (errJson && errJson.error && errJson.error.message) {
+          detail = errJson.error.message;
+        }
+      } catch (_) {}
+      if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+        return { ok: false, status: resp.status, error: detail };
+      }
+      return { ok: true, models: GEMINI_FALLBACK_MODELS.slice() };
+    }
+
+    const data = await resp.json();
+    const rawList = Array.isArray(data && data.models) ? data.models : [];
+    const candidates = rawList
+      .filter(
+        (m) =>
+          m &&
+          typeof m.name === "string" &&
+          /^models\/gemini-/i.test(m.name) &&
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes("generateContent")
+      )
+      .map((m) => m.name.replace(/^models\//, ""))
+      .filter((id) => !GEMINI_EXCLUDE_RE.test(id));
+
+    const unique = Array.from(new Set(candidates)).sort(
+      (a, b) => scoreGeminiModel(b) - scoreGeminiModel(a)
+    );
+
+    const picked = unique.length > 0 ? unique.slice(0, 4) : GEMINI_FALLBACK_MODELS.slice();
+    geminiModelCache = { keyTail, models: picked, fetchedAt: now };
+    return { ok: true, models: picked };
+  } catch (_) {
+    return { ok: true, models: GEMINI_FALLBACK_MODELS.slice() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function buildGeminiGenConfig(model, opts, stripOptional) {
+  const gc = {
+    temperature: opts.temperature,
+    maxOutputTokens: opts.maxOutputTokens,
+  };
+  if (!stripOptional) {
+    if (/^gemini-2\.5-flash/i.test(model)) {
+      gc.thinkingConfig = { thinkingBudget: 0 };
+    } else if (/^gemini-3/i.test(model)) {
+      gc.thinkingConfig = { thinkingLevel: "MINIMAL" };
+    }
+  }
+  return gc;
+}
+
+async function callGeminiSingleModel(apiKey, model, parts, opts) {
+  const sendOnce = async (stripOptional, stripSafety) => {
+    const cleanParts = stripOptional
+      ? parts.map((p) => {
+          if (p && p.video_metadata) {
+            const copy = { ...p };
+            delete copy.video_metadata;
+            return copy;
+          }
+          return p;
+        })
+      : parts;
+
+    const payload = {
+      contents: [{ parts: cleanParts }],
+      generationConfig: buildGeminiGenConfig(model, opts, stripOptional),
+    };
+    if (!stripSafety) {
+      payload.safetySettings = GEMINI_SAFETY_NONE;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), opts.timeoutMs || 30000);
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (!resp.ok) {
+        let detail = `HTTP ${resp.status}`;
+        try {
+          const errJson = await resp.json();
+          if (errJson && errJson.error && errJson.error.message) {
+            detail = errJson.error.message;
+          }
+        } catch (_) {}
+
+        const isKeyError =
+          resp.status === 401 ||
+          resp.status === 403 ||
+          /api[_ ]?key/i.test(detail);
+
+        if (!stripOptional && resp.status === 400 && !isKeyError) {
+          return sendOnce(true, /safety/i.test(detail));
+        }
+
+        return {
+          ok: false,
+          status: resp.status,
+          error: detail,
+          retryNextModel: !isKeyError && (resp.status === 404 || resp.status === 429 || resp.status === 503 || resp.status === 400),
+        };
+      }
+
+      const data = await resp.json();
+      if (data && data.promptFeedback && data.promptFeedback.blockReason) {
+        return {
+          ok: false,
+          status: 200,
+          error: `Bị chặn nội dung (${data.promptFeedback.blockReason})`,
+          retryNextModel: true,
+        };
+      }
+
+      const cand = data && Array.isArray(data.candidates) ? data.candidates[0] : null;
+      const candParts =
+        cand && cand.content && Array.isArray(cand.content.parts) ? cand.content.parts : [];
+      let raw = candParts
+        .filter((p) => p && !p.thought && typeof p.text === "string")
+        .map((p) => p.text)
+        .join(opts.joiner || "\n");
+
+      if (opts.stripFences) {
+        raw = raw.replace(/```[a-z]*\n?/gi, "").replace(/```/g, "");
+      }
+      raw = raw.trim();
+
+      if (!raw) {
+        const reason = cand && cand.finishReason ? `rỗng (${cand.finishReason})` : "trả về rỗng";
+        return {
+          ok: false,
+          status: 200,
+          error: reason,
+          retryNextModel: true,
+        };
+      }
+
+      return { ok: true, text: raw, model };
+    } catch (err) {
+      clearTimeout(timer);
+      return {
+        ok: false,
+        status: 0,
+        error: err && err.name === "AbortError" ? "Quá thời gian chờ (timeout)" : String(err),
+        retryNextModel: true,
+      };
+    }
+  };
+
+  return sendOnce(false, false);
+}
+
 async function generateFullYouTubeLrcWithGemini(msg) {
   const saved = await storageGet({ geminiApiKey: "" });
   const apiKey = String(saved.geminiApiKey || "").trim();
@@ -203,10 +428,15 @@ async function generateFullYouTubeLrcWithGemini(msg) {
     return { ok: false, error: "Chỉ hỗ trợ URL video YouTube dạng youtube.com/watch?v=..." };
   }
 
+  const discovered = await discoverGeminiModels(apiKey);
+  if (!discovered.ok) {
+    return { ok: false, status: discovered.status, error: `API Key lỗi: ${discovered.error}` };
+  }
+
   const lang = String(msg.language || "auto").trim();
   const langRule =
     lang === "vi"
-      ? "The audio is primarily Vietnamese (including Vietnamese rap/slang or mixed Vietnamese-English). Transcribe accurately in Vietnamese with proper Vietnamese diacritics."
+      ? "The vocal audio is primarily Vietnamese (including Vietnamese rap/slang or mixed Vietnamese-English). Transcribe accurately in Vietnamese with proper diacritics."
       : lang === "en"
         ? "Transcribe accurately in English."
         : lang === "ja"
@@ -218,91 +448,47 @@ async function generateFullYouTubeLrcWithGemini(msg) {
               : "Transcribe accurately in the exact original language(s) spoken or sung.";
 
   const prompt =
-    `Listen carefully to the entire audio of this YouTube video from start to finish and generate accurate time-synced LRC subtitles/lyrics.\n` +
+    `Create accurate time-stamped closed captions in standard LRC format for accessibility from the spoken/vocal audio track of this YouTube video from start to finish.\n` +
     `${langRule}\n` +
     `STRICT OUTPUT RULES:\n` +
-    `- Output ONLY valid LRC lines in the format: [mm:ss.xx] line text\n` +
-    `- Match each timestamp [mm:ss.xx] closely to when that lyric/sentence starts in the video.\n` +
-    `- Keep each line concise (4 to 14 words, natural music-video lyric phrasing).\n` +
-    `- Skip purely instrumental sections.\n` +
-    `- Do NOT output markdown code fences, intro text, notes, or explanations — ONLY [mm:ss.xx] lines.`;
+    `- Output ONLY valid LRC lines in the format: [mm:ss.xx] caption text\n` +
+    `- Align each timestamp [mm:ss.xx] closely with the exact start time of each spoken or sung phrase.\n` +
+    `- Keep each line concise (4 to 14 words, natural phrasing).\n` +
+    `- Skip purely instrumental sections with no voice.\n` +
+    `- Do NOT output markdown code fences, intro text, notes, or commentary — ONLY [mm:ss.xx] lines.`;
 
-  const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
-  let lastErr = "Gemini API lỗi";
+  const parts = [
+    { file_data: { file_uri: videoUrl }, video_metadata: { fps: 0.2 } },
+    { text: prompt },
+  ];
+
+  const attempts = [];
   let lastStatus = 0;
 
-  for (const model of models) {
-    try {
-      const genConfig = {
-        temperature: 0.1,
-        maxOutputTokens: 8192,
-      };
-      if (model.startsWith("gemini-2.5")) {
-        genConfig.thinkingConfig = { thinkingBudget: 0 };
-      }
-
-      const body = JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { file_data: { file_uri: videoUrl } },
-              { text: prompt },
-            ],
-          },
-        ],
-        generationConfig: genConfig,
-      });
-
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 90000);
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const resp = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      lastStatus = resp.status;
-
-      if (!resp.ok) {
-        let detail = `HTTP ${resp.status}`;
-        try {
-          const errJson = await resp.json();
-          if (errJson && errJson.error && errJson.error.message) {
-            detail = errJson.error.message;
-          }
-        } catch (_) {}
-        lastErr = detail;
-        if (resp.status === 404 || resp.status === 429 || resp.status === 503) continue;
-        return { ok: false, status: resp.status, error: detail };
-      }
-
-      const data = await resp.json();
-      const raw = (
-        data &&
-        data.candidates &&
-        data.candidates[0] &&
-        data.candidates[0].content &&
-        Array.isArray(data.candidates[0].content.parts)
-          ? data.candidates[0].content.parts.map((p) => p.text || "").join("\n")
-          : ""
-      )
-        .replace(/```[a-z]*\n?/gi, "")
-        .replace(/```/g, "")
-        .trim();
-
-      if (!raw) {
-        lastErr = "Gemini trả về nội dung rỗng (video có thể bị giới hạn vùng/riêng tư).";
-        continue;
-      }
-      return { ok: true, lrc: raw, model };
-    } catch (err) {
-      lastErr = String(err);
+  for (const model of discovered.models) {
+    const r = await callGeminiSingleModel(apiKey, model, parts, {
+      temperature: 0.1,
+      maxOutputTokens: 8192,
+      timeoutMs: 65000,
+      joiner: "\n",
+      stripFences: true,
+    });
+    if (r.ok) {
+      return { ok: true, lrc: r.text, model: r.model };
+    }
+    lastStatus = r.status || lastStatus;
+    attempts.push(`${model}: ${r.error}`);
+    if (!r.retryNextModel) {
+      return { ok: false, status: r.status, error: `${model}: ${r.error}` };
     }
   }
 
-  return { ok: false, status: lastStatus, error: lastErr };
+  const hasPolicyBlock = attempts.some((a) => /(RECITATION|SAFETY|PROHIBITED)/i.test(a));
+  const summary =
+    attempts.length > 0
+      ? `Đã thử ${attempts.length} model — ${attempts.slice(0, 2).join(" | ")}${hasPolicyBlock ? " (Thử dùng nút Nghe Live bên dưới!)" : ""}`
+      : "Không tìm thấy model Gemini khả dụng.";
+  return { ok: false, status: lastStatus, error: summary };
 }
 
 async function transcribeWithGemini(msg, apiKey) {
@@ -327,80 +513,46 @@ async function transcribeWithGemini(msg, apiKey) {
     `If there is only instrumental music, beat, noise, or silence with no clear voice, output exactly: [SILENCE]. ` +
     `Output plain text only, no timestamps, no labels, no quotes, no explanation.`;
 
-  const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
-  let lastErr = "Gemini API lỗi";
+  const discovered = await discoverGeminiModels(apiKey);
+  if (!discovered.ok) {
+    return { ok: false, status: discovered.status, error: `API Key lỗi: ${discovered.error}` };
+  }
+
+  const parts = [
+    { text: prompt },
+    { inline_data: { mime_type: mime, data: audioBase64 } },
+  ];
+
+  const attempts = [];
   let lastStatus = 0;
 
-  for (const model of models) {
-    try {
-      const genConfig = {
-        temperature: 0.0,
-        maxOutputTokens: 256,
-      };
-      if (model.startsWith("gemini-2.5")) {
-        genConfig.thinkingConfig = { thinkingBudget: 0 };
+  for (const model of discovered.models) {
+    const r = await callGeminiSingleModel(apiKey, model, parts, {
+      temperature: 0.0,
+      maxOutputTokens: 512,
+      timeoutMs: 14000,
+      joiner: " ",
+      stripFences: false,
+    });
+    if (r.ok) {
+      const cleaned = r.text.replace(/\s+/g, " ").trim();
+      if (!cleaned || /\[SILENCE\]/i.test(cleaned) || WHISPER_HALLUCINATION_RE.test(cleaned)) {
+        return { ok: true, text: "", language: lang === "auto" ? r.model : lang };
       }
-
-      const body = JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: mime, data: audioBase64 } },
-            ],
-          },
-        ],
-        generationConfig: genConfig,
-      });
-
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 14000);
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const resp = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      lastStatus = resp.status;
-
-      if (!resp.ok) {
-        let detail = `HTTP ${resp.status}`;
-        try {
-          const errJson = await resp.json();
-          if (errJson && errJson.error && errJson.error.message) {
-            detail = errJson.error.message;
-          }
-        } catch (_) {}
-        lastErr = detail;
-        if (resp.status === 404 || resp.status === 429 || resp.status === 503) continue;
-        return { ok: false, status: resp.status, error: detail };
-      }
-
-      const data = await resp.json();
-      const raw = (
-        data &&
-        data.candidates &&
-        data.candidates[0] &&
-        data.candidates[0].content &&
-        Array.isArray(data.candidates[0].content.parts)
-          ? data.candidates[0].content.parts.map((p) => p.text || "").join(" ")
-          : ""
-      )
-        .replace(/\s+/g, " ")
-        .trim();
-
-      if (!raw || /\[SILENCE\]/i.test(raw) || WHISPER_HALLUCINATION_RE.test(raw)) {
-        return { ok: true, text: "", language: lang === "auto" ? "Gemini" : lang };
-      }
-      return { ok: true, text: raw, language: lang === "auto" ? "Gemini" : lang };
-    } catch (err) {
-      lastErr = String(err);
+      return { ok: true, text: cleaned, language: lang === "auto" ? r.model : lang };
+    }
+    lastStatus = r.status || lastStatus;
+    attempts.push(`${model}: ${r.error}`);
+    if (!r.retryNextModel) {
+      return { ok: false, status: r.status, error: `${model}: ${r.error}` };
     }
   }
 
-  return { ok: false, status: lastStatus, error: lastErr };
+  return {
+    ok: false,
+    status: lastStatus,
+    error: attempts.length > 0 ? attempts[0] : "Gemini API lỗi",
+  };
 }
 
 async function transcribeAudio(msg) {
@@ -513,6 +665,14 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.runtime.onStartup.addListener(() => {
   syncOTA(false);
 });
+
+if (chrome.storage && chrome.storage.onChanged) {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.geminiApiKey) {
+      geminiModelCache = { keyTail: "", models: null, fetchedAt: 0 };
+    }
+  });
+}
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || !msg.type) return false;
