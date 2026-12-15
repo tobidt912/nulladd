@@ -1,4 +1,4 @@
-// extension/youtube_sub.js — NullAd MV Subtitles, Synced Lyrics, SRT/VTT/LRC & Groq AI Live Sub
+// extension/youtube_sub.js — NullAd MV Subtitles, Synced Lyrics, SRT/VTT/LRC & Gemini Full-Song Synced AI Sub
 // Zero innerHTML (Trusted Types CSP safe) + YouTube 2026 frosted-pill toolbar compatible — by Tran Thanh Dat
 (function () {
   if (window.__nulladMvSub) return;
@@ -158,13 +158,16 @@
   let lyricOffsetSec = 0;
   let lastSyncedIdx = -2;
 
-  // Cloud AI Live Sub state (Google Gemini Free / Groq Whisper Free)
+  // Cloud AI state (Gemini Full-Song 0s Synced LRC + Live Sub fallback)
   let aiActive = false;
+  let aiGeneratingFull = false;
   let aiProvider = "gemini";
   let aiLanguage = "auto";
   let aiChunkMs = 4500;
   let hasGeminiKey = false;
   let hasGroqKey = false;
+  let aiLrcCache = {};
+  let lastGeneratedLrc = "";
   let aiAudioStream = null;
   let aiAudioCtx = null;
   let aiAnalyser = null;
@@ -263,22 +266,23 @@
   function parseLrc(lrcText) {
     if (!lrcText || typeof lrcText !== "string") return [];
     const lines = [];
-    const tagRe = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+    const tagRe = /\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
     for (const raw of lrcText.split(/\r?\n/)) {
       const timestamps = [];
       let m;
       tagRe.lastIndex = 0;
       while ((m = tagRe.exec(raw)) !== null) {
-        const min = parseInt(m[1], 10);
-        const sec = parseInt(m[2], 10);
-        const fracRaw = m[3] || "0";
+        const hrs = m[1] ? parseInt(m[1], 10) : 0;
+        const min = parseInt(m[2], 10);
+        const sec = parseInt(m[3], 10);
+        const fracRaw = m[4] || "0";
         const frac =
           fracRaw.length === 3
             ? parseInt(fracRaw, 10) / 1000
             : fracRaw.length === 2
               ? parseInt(fracRaw, 10) / 100
               : parseInt(fracRaw, 10) / 10;
-        timestamps.push(min * 60 + sec + frac);
+        timestamps.push(hrs * 3600 + min * 60 + sec + frac);
       }
       if (!timestamps.length) continue;
       const text = raw.replace(tagRe, "").trim();
@@ -288,6 +292,152 @@
     }
     lines.sort((a, b) => a.time - b.time);
     return lines;
+  }
+
+  function getYouTubeVideoId() {
+    try {
+      const u = new URL(location.href);
+      const v = u.searchParams.get("v");
+      if (v) return v.trim();
+      const shortMatch = u.pathname.match(/^\/shorts\/([A-Za-z0-9_-]{6,})/);
+      if (shortMatch) return shortMatch[1];
+    } catch (_) {}
+    return "";
+  }
+
+  function getCleanYouTubeWatchUrl() {
+    const vid = getYouTubeVideoId();
+    return vid ? `https://www.youtube.com/watch?v=${vid}` : "";
+  }
+
+  function cuesToLrc(cues) {
+    if (!Array.isArray(cues) || cues.length === 0) return "";
+    return cues
+      .map((c) => {
+        const t = Math.max(0, Number(c.time) || 0);
+        const m = Math.floor(t / 60);
+        const s = Math.floor(t % 60);
+        const cs = Math.floor((t - Math.floor(t)) * 100);
+        return `[${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(cs).padStart(2, "0")}] ${c.text || ""}`;
+      })
+      .join("\n");
+  }
+
+  function saveAiLrcToCache(vid, lrcText, model) {
+    if (!vid || !lrcText) return;
+    aiLrcCache[vid] = { lrc: lrcText, model: model || "gemini", savedAt: Date.now() };
+    const entries = Object.entries(aiLrcCache).sort((a, b) => (b[1].savedAt || 0) - (a[1].savedAt || 0));
+    if (entries.length > 25) {
+      aiLrcCache = Object.fromEntries(entries.slice(0, 25));
+    }
+    safeStorageSet({ aiLrcCache });
+  }
+
+  function tryLoadCachedAiLrc(vid) {
+    if (!vid || !aiLrcCache || !aiLrcCache[vid] || !aiLrcCache[vid].lrc) return false;
+    const entry = aiLrcCache[vid];
+    const cues = parseLrc(entry.lrc);
+    if (cues.length === 0) return false;
+    lastGeneratedLrc = entry.lrc;
+    loadTimedCues(cues, `Đã tự nạp Sub AI đã lưu (${cues.length} dòng — khớp nhịp 0s).`);
+    setAiPill(`Đã tự nạp Sub AI từ bộ nhớ đệm (${cues.length} dòng — khớp nhịp 0s, tua thoải mái).`, "live");
+    if (refs.aiDownloadLrcBtn) refs.aiDownloadLrcBtn.disabled = false;
+    return true;
+  }
+
+  function downloadLrcFile() {
+    const content = lastGeneratedLrc || cuesToLrc(timedCues);
+    if (!content) {
+      setAiPill("Chưa có phụ đề nào để tải file .LRC.", "err");
+      return;
+    }
+    try {
+      const slug = (cleanYouTubeTitle() || getYouTubeVideoId() || "nullad-lyrics")
+        .replace(/[\\/:*?"<>|]+/g, "")
+        .trim()
+        .slice(0, 64);
+      const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${slug || "nullad-sub"}.lrc`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setAiPill(`Đã tải file "${a.download}" xuống máy!`, "live");
+    } catch (err) {
+      setAiPill(`Không tải được file .LRC: ${err.message}`, "err");
+    }
+  }
+
+  function generateFullSongLrc() {
+    if (aiGeneratingFull) return;
+    if (!hasGeminiKey) {
+      setAiPill(
+        "Cần Google Gemini API Key miễn phí (lấy 1 click tại aistudio.google.com/apikey) rồi bấm Lưu Key.",
+        "err"
+      );
+      return;
+    }
+    const vid = getYouTubeVideoId();
+    const watchUrl = getCleanYouTubeWatchUrl();
+    if (!vid || !watchUrl) {
+      setAiPill("Hãy mở một video YouTube cụ thể (youtube.com/watch?v=...) rồi bấm lại.", "err");
+      return;
+    }
+
+    stopAiLiveSub();
+    aiGeneratingFull = true;
+    if (refs.aiFullLrcBtn) {
+      refs.aiFullLrcBtn.disabled = true;
+      refs.aiFullLrcBtn.textContent = "Đang tạo Sub cả bài (~10–20s)...";
+    }
+    setAiPill(
+      "Gemini đang nghe cả video & căn mốc giờ [mm:ss] (chỉ chờ ~10–20s một lần, xong tự lưu cache)...",
+      "live"
+    );
+
+    safeSendMessage(
+      {
+        type: "NULLAD_GEMINI_FULL_LRC",
+        videoUrl: watchUrl,
+        language: aiLanguage,
+      },
+      (res) => {
+        aiGeneratingFull = false;
+        if (refs.aiFullLrcBtn) {
+          refs.aiFullLrcBtn.disabled = false;
+          refs.aiFullLrcBtn.textContent = "Tạo Sub Cả Bài (Khớp nhịp 0s — Gemini)";
+        }
+        if (getYouTubeVideoId() !== vid) return;
+        if (!res || !res.ok) {
+          setAiPill(`Lỗi tạo Sub cả bài: ${(res && res.error) || "Không kết nối được Gemini"}`, "err");
+          return;
+        }
+        const video = getVideo();
+        const dur = video && Number.isFinite(video.duration) ? video.duration : 0;
+        let cues = parseLrc(res.lrc);
+        if (cues.length === 0) {
+          cues = parseAnySubtitle(res.lrc, dur);
+        }
+        if (cues.length === 0) {
+          setAiPill("Gemini không trích xuất được dòng lời nào có mốc giờ — thử lại hoặc dùng Nghe Live.", "err");
+          return;
+        }
+        const canonicalLrc = parseLrc(res.lrc).length > 0 ? res.lrc : cuesToLrc(cues);
+        lastGeneratedLrc = canonicalLrc;
+        saveAiLrcToCache(vid, canonicalLrc, res.model);
+        lyricOffsetSec = 0;
+        loadTimedCues(cues, `AI Gemini đã tạo ${cues.length} dòng chuẩn nhịp 0s (${res.model}).`);
+        syncPanelInputs();
+        if (refs.aiDownloadLrcBtn) refs.aiDownloadLrcBtn.disabled = false;
+        setAiPill(
+          `Xong! Đã khớp ${cues.length} dòng chuẩn nhịp 0s (${res.model}) — tua thoải mái & đã tự lưu cache.`,
+          "live"
+        );
+      }
+    );
   }
 
   function parseTimestampHMS(ts) {
@@ -759,8 +909,7 @@
     aiPrevText = "";
 
     if (refs.aiToggleBtn) {
-      refs.aiToggleBtn.textContent = "Bắt đầu AI Nghe & Tạo Sub";
-      refs.aiToggleBtn.classList.add("na-primary");
+      refs.aiToggleBtn.textContent = "Bắt đầu Nghe Live (Livestream — trễ ~3–4s)";
     }
     if (statusText) setAiPill(statusText, "idle");
   }
@@ -809,7 +958,8 @@
       // Immediately start the next standalone recording cycle so zero speech is missed
       recordNextAiChunk();
 
-      const hadSound = aiChunkHasSound || !aiAnalyser;
+      const analyserActive = Boolean(aiAnalyser && aiAudioCtx && aiAudioCtx.state === "running");
+      const hadSound = aiChunkHasSound || !analyserActive;
       if (!hadSound || parts.length === 0) return;
 
       const blob = new Blob(parts, { type: mimeType || "audio/webm" });
@@ -914,13 +1064,16 @@
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) {
         aiAudioCtx = new AC();
+        if (aiAudioCtx.state === "suspended" && typeof aiAudioCtx.resume === "function") {
+          aiAudioCtx.resume().catch(() => {});
+        }
         const src = aiAudioCtx.createMediaStreamSource(aiAudioStream);
         aiAnalyser = aiAudioCtx.createAnalyser();
         aiAnalyser.fftSize = 512;
         src.connect(aiAnalyser);
         const buf = new Uint8Array(aiAnalyser.fftSize);
         aiSoundPollTimer = setInterval(() => {
-          if (!aiAnalyser) return;
+          if (!aiAnalyser || !aiAudioCtx || aiAudioCtx.state !== "running") return;
           aiAnalyser.getByteTimeDomainData(buf);
           let sum = 0;
           for (let i = 0; i < buf.length; i++) {
@@ -928,7 +1081,7 @@
             sum += v * v;
           }
           const rms = Math.sqrt(sum / buf.length);
-          if (rms > 0.012) aiChunkHasSound = true;
+          if (rms > 0.006) aiChunkHasSound = true;
         }, 200);
       }
     } catch (_) {
@@ -936,10 +1089,9 @@
     }
 
     if (refs.aiToggleBtn) {
-      refs.aiToggleBtn.textContent = "Dừng AI Live Sub";
-      refs.aiToggleBtn.classList.remove("na-primary");
+      refs.aiToggleBtn.textContent = "Dừng Nghe Live";
     }
-    setAiPill("Đang lắng nghe âm thanh YouTube... (chữ hiện sau ~4 giây)", "live");
+    setAiPill("Đang nghe live từng đoạn (chữ hiện sau ~4 giây)...", "live");
     recordNextAiChunk();
   }
 
@@ -1165,10 +1317,10 @@
       closeBtn,
     ]);
 
-    // 3 tabs: Giao diện | Lời & File | AI Live Sub
+    // 3 tabs: Giao diện | Lời & File | AI Tạo Sub
     const tabStyleBtn = h("button", { type: "button", className: "na-tab-btn na-selected", text: "Giao diện" });
     const tabLyricsBtn = h("button", { type: "button", className: "na-tab-btn", text: "Lời & File" });
-    const tabAiBtn = h("button", { type: "button", className: "na-tab-btn", text: "AI Live Sub" });
+    const tabAiBtn = h("button", { type: "button", className: "na-tab-btn", text: "AI Tạo Sub" });
 
     const styleView = h("div", {});
     const lyricsView = h("div", { style: { display: "none" } });
@@ -1621,20 +1773,50 @@
       safeStorageSet({ groqAiChunkMs: aiChunkMs });
     });
 
-    const aiToggleBtn = h("button", {
+    const aiFullLrcBtn = h("button", {
       type: "button",
       className: "na-btn na-primary",
-      text: "Bắt đầu AI Nghe & Tạo Sub",
-      style: { width: "100%", padding: "9px 12px" },
+      text: "Tạo Sub Cả Bài (Khớp nhịp 0s — Gemini)",
+      style: { width: "100%", padding: "10px 12px" },
+    });
+    aiFullLrcBtn.addEventListener("click", () => generateFullSongLrc());
+
+    const aiDownloadLrcBtn = h("button", {
+      type: "button",
+      className: "na-btn",
+      text: "Tải .LRC",
+      disabled: !lastGeneratedLrc,
+    });
+    aiDownloadLrcBtn.addEventListener("click", () => downloadLrcFile());
+
+    const aiOffsetBack = h("button", { type: "button", className: "na-btn", text: "-0.5s" });
+    const aiOffsetZero = h("button", { type: "button", className: "na-btn", text: "0.0s" });
+    const aiOffsetFwd = h("button", { type: "button", className: "na-btn", text: "+0.5s" });
+    const aiOffsetVal = h("span", { className: "na-val", text: "+0.0s" });
+    function shiftOffset(delta, reset) {
+      lyricOffsetSec = reset ? 0 : Math.max(-15, Math.min(15, Math.round((lyricOffsetSec + delta) * 10) / 10));
+      lastSyncedIdx = -2;
+      syncPanelInputs();
+      updateSubtitleTick();
+    }
+    aiOffsetBack.addEventListener("click", () => shiftOffset(-0.5, false));
+    aiOffsetZero.addEventListener("click", () => shiftOffset(0, true));
+    aiOffsetFwd.addEventListener("click", () => shiftOffset(0.5, false));
+
+    const aiToggleBtn = h("button", {
+      type: "button",
+      className: "na-btn",
+      text: "Bắt đầu Nghe Live (Livestream — trễ ~3–4s)",
+      style: { width: "100%", padding: "8px 12px", marginTop: "6px" },
     });
     aiToggleBtn.addEventListener("click", () => {
-      if (aiActive) stopAiLiveSub("Đã dừng AI Live Sub.");
+      if (aiActive) stopAiLiveSub("Đã dừng chế độ Nghe Live.");
       else startAiLiveSub();
     });
 
     const aiPill = h("div", {
       className: "na-ai-pill",
-      text: "AI Cloud miễn phí (0 tải model) — nghe trực tiếp mọi video không có CC.",
+      text: "Bấm 'Tạo Sub Cả Bài' để Gemini căn mốc giờ [mm:ss] khớp nhịp 0s & tự lưu cache cho video này.",
     });
 
     refs.aiProviderSelect = aiProviderSelect;
@@ -1642,6 +1824,9 @@
     refs.groqKeyInput = aiKeyInput;
     refs.aiLangSelect = aiLangSelect;
     refs.aiChunkSelect = aiChunkSelect;
+    refs.aiFullLrcBtn = aiFullLrcBtn;
+    refs.aiDownloadLrcBtn = aiDownloadLrcBtn;
+    refs.aiOffsetVal = aiOffsetVal;
     refs.aiToggleBtn = aiToggleBtn;
     refs.aiPill = aiPill;
 
@@ -1658,10 +1843,19 @@
         aiLangSelect,
       ]),
       h("div", { className: "na-sec" }, [
-        h("div", { className: "na-label-row" }, [h("span", { text: "Tốc độ cắt câu âm thanh" })]),
-        aiChunkSelect,
+        h("div", { className: "na-label-row" }, [
+          h("span", { text: "TẠO SUB CẢ BÀI (KHỚP NHỊP 0s)" }),
+          aiOffsetVal,
+        ]),
+        aiFullLrcBtn,
+        h("div", { className: "na-btn-row" }, [aiOffsetBack, aiOffsetZero, aiOffsetFwd, aiDownloadLrcBtn]),
+        aiPill,
       ]),
-      h("div", { className: "na-sec" }, [aiToggleBtn, aiPill]),
+      h("div", { className: "na-sec" }, [
+        h("div", { className: "na-label-row" }, [h("span", { text: "NGHE LIVE (LIVESTREAM / GROQ)" })]),
+        aiChunkSelect,
+        aiToggleBtn,
+      ]),
     ].forEach((n) => aiView.appendChild(n));
 
     panelEl = h("div", { id: "nullad-sub-panel" }, [
@@ -1725,6 +1919,12 @@
       refs.offset.range.value = String(lyricOffsetSec);
       refs.offset.valSpan.textContent = `${lyricOffsetSec >= 0 ? "+" : ""}${lyricOffsetSec.toFixed(1)}s`;
     }
+    if (refs.aiOffsetVal) {
+      refs.aiOffsetVal.textContent = `${lyricOffsetSec >= 0 ? "+" : ""}${lyricOffsetSec.toFixed(1)}s`;
+    }
+    if (refs.aiDownloadLrcBtn) {
+      refs.aiDownloadLrcBtn.disabled = !(lastGeneratedLrc || (timedCues && timedCues.length > 0));
+    }
     if (refs.aiProviderSelect) refs.aiProviderSelect.value = aiProvider;
     if (refs.aiLangSelect) refs.aiLangSelect.value = aiLanguage;
     if (refs.aiChunkSelect) refs.aiChunkSelect.value = String(aiChunkMs);
@@ -1734,19 +1934,23 @@
   function mountIfReady() {
     if (location.href !== lastUrl) {
       lastUrl = location.href;
-      stopAiLiveSub("Chuyển video — bấm Bắt đầu nếu muốn AI nghe bài mới.");
+      stopAiLiveSub("Chuyển video — bấm Tạo Sub Cả Bài để Gemini căn nhịp 0s.");
       currentText = "";
       prevText = "";
       nextText = "";
       showingPreview = false;
       timedCues = null;
+      lastGeneratedLrc = "";
       lyricOffsetSec = 0;
       lastSyncedIdx = -2;
       if (refs.lyricQuery) refs.lyricQuery.value = "";
       if (refs.lyricList) {
         while (refs.lyricList.firstChild) refs.lyricList.removeChild(refs.lyricList.firstChild);
       }
+      if (refs.aiDownloadLrcBtn) refs.aiDownloadLrcBtn.disabled = true;
       if (stageEl) stageEl.classList.add("na-hidden");
+      const nextVid = getYouTubeVideoId();
+      if (nextVid) tryLoadCachedAiLrc(nextVid);
     }
 
     const player = getPlayer();
@@ -1808,6 +2012,7 @@
       groqApiKey: "",
       groqAiLang: "auto",
       groqAiChunkMs: 4500,
+      aiLrcCache: {},
     },
     (res) => {
       cfg = { ...DEFAULT_SUB_CONFIG, ...(res.mvSubConfig || {}) };
@@ -1816,7 +2021,10 @@
       hasGroqKey = Boolean(String(res.groqApiKey || "").trim());
       aiLanguage = res.groqAiLang || "auto";
       aiChunkMs = Number(res.groqAiChunkMs) || 4500;
+      aiLrcCache = res.aiLrcCache && typeof res.aiLrcCache === "object" ? res.aiLrcCache : {};
       mountIfReady();
+      const initVid = getYouTubeVideoId();
+      if (initVid) tryLoadCachedAiLrc(initVid);
       setInterval(() => {
         mountIfReady();
         updateSubtitleTick();

@@ -1,4 +1,4 @@
-// extension/background.js (Chrome / Edge MV3 Service Worker — OTA + Smart LRCLIB + Groq Whisper Cloud)
+// extension/background.js (Chrome / Edge MV3 Service Worker — OTA + Smart LRCLIB + Gemini Full-Video LRC + Live AI)
 const OTA_BASE = "https://raw.githubusercontent.com/tobidt912/nulladd/main/ota";
 const SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
@@ -188,6 +188,123 @@ function base64ToUint8Array(b64) {
   return bytes;
 }
 
+async function generateFullYouTubeLrcWithGemini(msg) {
+  const saved = await storageGet({ geminiApiKey: "" });
+  const apiKey = String(saved.geminiApiKey || "").trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      error: "Chưa nhập Google Gemini API Key (lấy miễn phí tại aistudio.google.com/apikey).",
+    };
+  }
+
+  const videoUrl = String(msg.videoUrl || "").trim();
+  if (!videoUrl || !videoUrl.includes("youtube.com/watch")) {
+    return { ok: false, error: "Chỉ hỗ trợ URL video YouTube dạng youtube.com/watch?v=..." };
+  }
+
+  const lang = String(msg.language || "auto").trim();
+  const langRule =
+    lang === "vi"
+      ? "The audio is primarily Vietnamese (including Vietnamese rap/slang or mixed Vietnamese-English). Transcribe accurately in Vietnamese with proper Vietnamese diacritics."
+      : lang === "en"
+        ? "Transcribe accurately in English."
+        : lang === "ja"
+          ? "Transcribe accurately in Japanese."
+          : lang === "ko"
+            ? "Transcribe accurately in Korean."
+            : lang === "zh"
+              ? "Transcribe accurately in Chinese."
+              : "Transcribe accurately in the exact original language(s) spoken or sung.";
+
+  const prompt =
+    `Listen carefully to the entire audio of this YouTube video from start to finish and generate accurate time-synced LRC subtitles/lyrics.\n` +
+    `${langRule}\n` +
+    `STRICT OUTPUT RULES:\n` +
+    `- Output ONLY valid LRC lines in the format: [mm:ss.xx] line text\n` +
+    `- Match each timestamp [mm:ss.xx] closely to when that lyric/sentence starts in the video.\n` +
+    `- Keep each line concise (4 to 14 words, natural music-video lyric phrasing).\n` +
+    `- Skip purely instrumental sections.\n` +
+    `- Do NOT output markdown code fences, intro text, notes, or explanations — ONLY [mm:ss.xx] lines.`;
+
+  const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
+  let lastErr = "Gemini API lỗi";
+  let lastStatus = 0;
+
+  for (const model of models) {
+    try {
+      const genConfig = {
+        temperature: 0.1,
+        maxOutputTokens: 8192,
+      };
+      if (model.startsWith("gemini-2.5")) {
+        genConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
+      const body = JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { file_data: { file_uri: videoUrl } },
+              { text: prompt },
+            ],
+          },
+        ],
+        generationConfig: genConfig,
+      });
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 90000);
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      lastStatus = resp.status;
+
+      if (!resp.ok) {
+        let detail = `HTTP ${resp.status}`;
+        try {
+          const errJson = await resp.json();
+          if (errJson && errJson.error && errJson.error.message) {
+            detail = errJson.error.message;
+          }
+        } catch (_) {}
+        lastErr = detail;
+        if (resp.status === 404 || resp.status === 429 || resp.status === 503) continue;
+        return { ok: false, status: resp.status, error: detail };
+      }
+
+      const data = await resp.json();
+      const raw = (
+        data &&
+        data.candidates &&
+        data.candidates[0] &&
+        data.candidates[0].content &&
+        Array.isArray(data.candidates[0].content.parts)
+          ? data.candidates[0].content.parts.map((p) => p.text || "").join("\n")
+          : ""
+      )
+        .replace(/```[a-z]*\n?/gi, "")
+        .replace(/```/g, "")
+        .trim();
+
+      if (!raw) {
+        lastErr = "Gemini trả về nội dung rỗng (video có thể bị giới hạn vùng/riêng tư).";
+        continue;
+      }
+      return { ok: true, lrc: raw, model };
+    } catch (err) {
+      lastErr = String(err);
+    }
+  }
+
+  return { ok: false, status: lastStatus, error: lastErr };
+}
+
 async function transcribeWithGemini(msg, apiKey) {
   const audioBase64 = msg.audioBase64;
   const mime = (msg.mimeType || "audio/webm").split(";")[0].trim();
@@ -210,27 +327,32 @@ async function transcribeWithGemini(msg, apiKey) {
     `If there is only instrumental music, beat, noise, or silence with no clear voice, output exactly: [SILENCE]. ` +
     `Output plain text only, no timestamps, no labels, no quotes, no explanation.`;
 
-  const body = JSON.stringify({
-    contents: [
-      {
-        parts: [
-          { text: prompt },
-          { inline_data: { mime_type: mime, data: audioBase64 } },
-        ],
-      },
-    ],
-    generationConfig: {
-      temperature: 0.0,
-      maxOutputTokens: 120,
-    },
-  });
-
   const models = ["gemini-2.5-flash", "gemini-2.0-flash"];
   let lastErr = "Gemini API lỗi";
   let lastStatus = 0;
 
   for (const model of models) {
     try {
+      const genConfig = {
+        temperature: 0.0,
+        maxOutputTokens: 256,
+      };
+      if (model.startsWith("gemini-2.5")) {
+        genConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
+      const body = JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: mime, data: audioBase64 } },
+            ],
+          },
+        ],
+        generationConfig: genConfig,
+      });
+
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 14000);
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -252,7 +374,7 @@ async function transcribeWithGemini(msg, apiKey) {
           }
         } catch (_) {}
         lastErr = detail;
-        if (resp.status === 404) continue; // Try fallback model
+        if (resp.status === 404 || resp.status === 429 || resp.status === 503) continue;
         return { ok: false, status: resp.status, error: detail };
       }
 
@@ -408,6 +530,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg.type === "NULLAD_GROQ_TRANSCRIBE" || msg.type === "NULLAD_AI_TRANSCRIBE") {
     transcribeAudio(msg).then((res) => sendResponse(res));
+    return true;
+  }
+  if (msg.type === "NULLAD_GEMINI_FULL_LRC") {
+    generateFullYouTubeLrcWithGemini(msg).then((res) => sendResponse(res));
     return true;
   }
   return false;
