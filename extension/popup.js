@@ -14,11 +14,45 @@ const elYt = document.getElementById("youtubeEnabled");
 const elSp = document.getElementById("spotifyEnabled");
 const elMvSub = document.getElementById("mvSubEnabled");
 const elOpenStudio = document.getElementById("openStudioBtn");
+const elQuickFind = document.getElementById("quickFindSongBtn");
 const elCount = document.getElementById("blockedCount");
 const elBadge = document.getElementById("statusBadge");
 const elReset = document.getElementById("resetBtn");
 const elOta = document.getElementById("otaMeta");
 const elSyncOta = document.getElementById("syncOtaBtn");
+
+const tabBlockerBtn = document.getElementById("tabBlockerBtn");
+const tabFinderBtn = document.getElementById("tabFinderBtn");
+const blockerView = document.getElementById("blockerView");
+const finderView = document.getElementById("finderView");
+
+const urlParams = new URLSearchParams(location.search);
+if (urlParams.get("window") === "1") {
+  document.body.classList.add("detached");
+}
+
+function setPopupTab(name) {
+  const isFinder = name === "finder";
+  if (tabBlockerBtn) tabBlockerBtn.classList.toggle("active", !isFinder);
+  if (tabFinderBtn) tabFinderBtn.classList.toggle("active", isFinder);
+  if (blockerView) blockerView.style.display = isFinder ? "none" : "block";
+  if (finderView) finderView.style.display = isFinder ? "block" : "none";
+}
+
+if (tabBlockerBtn) tabBlockerBtn.addEventListener("click", () => setPopupTab("blocker"));
+if (tabFinderBtn) tabFinderBtn.addEventListener("click", () => setPopupTab("finder"));
+if (urlParams.get("tab") === "finder") {
+  setPopupTab("finder");
+}
+
+if (elQuickFind) {
+  elQuickFind.addEventListener("click", () => {
+    setPopupTab("finder");
+    if (typeof window.__nulladStartSongFinder === "function") {
+      window.__nulladStartSongFinder("tab");
+    }
+  });
+}
 
 function renderOta(ver, rules) {
   elOta.textContent = !ver || ver === "builtin" ? "OTA: sẵn có" : `OTA v${ver} (+${rules || 0} luật)`;

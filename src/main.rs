@@ -140,6 +140,7 @@ fn sync_bundled_extension() -> PathBuf {
         ("cosmetic.css", include_str!("../extension/cosmetic.css")),
         ("popup.html", include_str!("../extension/popup.html")),
         ("popup.js", include_str!("../extension/popup.js")),
+        ("song_finder.js", include_str!("../extension/song_finder.js")),
     ];
     for (name, content) in text_files {
         let _ = std::fs::write(dir.join(name), content);

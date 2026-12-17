@@ -1,12 +1,14 @@
 {
   "manifest_version": 3,
   "name": "NullAd Companion",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "author": "Tran Thanh Dat",
-  "description": "Chặn quảng cáo Google Ads, YouTube & Spotify Web + Phụ đề YouTube kiểu MV, Synced Lyrics & SRT/LRC — by Tran Thanh Dat.",
+  "description": "Chặn quảng cáo Google Ads, YouTube & Spotify Web + Phụ đề MV + Nhận diện nhạc (Song Finder) — by Tran Thanh Dat.",
   "permissions": [
     "declarativeNetRequest",
-    "storage"
+    "storage",
+    "tabCapture",
+    "activeTab"
   ],
   "host_permissions": [
     "*://*.youtube.com/*",
@@ -15,7 +17,10 @@
     "*://*.googlesyndication.com/*",
     "*://*.googleadservices.com/*",
     "https://raw.githubusercontent.com/tobidt912/nulladd/*",
-    "https://lrclib.net/*"
+    "https://lrclib.net/*",
+    "https://api.audd.io/*",
+    "https://*.acrcloud.com/*",
+    "https://itunes.apple.com/*"
   ],
   "background": {
     "service_worker": "background.js"

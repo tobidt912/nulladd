@@ -6,57 +6,90 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      width: 288px;
-      background: #0a0a0a;
+      width: 320px;
+      background: #0a0a0c;
       color: #f5f5f5;
       font-family: "Segoe UI", system-ui, sans-serif;
-      padding: 16px;
+      padding: 14px 16px;
+      overflow-x: hidden;
+    }
+    body.detached {
+      width: 100%;
+      min-height: 100vh;
     }
     .header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding-bottom: 12px;
-      border-bottom: 1px solid #222;
-      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid #202026;
+      margin-bottom: 10px;
     }
     .brand {
       font-size: 15px;
-      font-weight: 700;
+      font-weight: 800;
       letter-spacing: 0.08em;
     }
     .badge {
       font-size: 10px;
-      padding: 2px 7px;
+      font-weight: 700;
+      padding: 2px 8px;
       border-radius: 99px;
       border: 1px solid #333;
       color: #a3a3a3;
     }
-    .stat-card {
-      background: #121212;
-      border: 1px solid #242424;
+    .nav-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 12px;
+      background: #121216;
+      border: 1px solid #222228;
       border-radius: 10px;
-      padding: 14px;
+      padding: 3px;
+    }
+    .nav-tab {
+      background: transparent;
+      border: none;
+      color: #9ca3af;
+      border-radius: 7px;
+      padding: 7px 6px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: 120ms ease;
+    }
+    .nav-tab:hover { color: #ffffff; }
+    .nav-tab.active {
+      background: #fafafa;
+      color: #09090b;
+    }
+    .stat-card {
+      background: #121216;
+      border: 1px solid #24242b;
+      border-radius: 10px;
+      padding: 13px;
       text-align: center;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
     }
     .stat-num {
       font-size: 28px;
-      font-weight: 700;
+      font-weight: 800;
       color: #ffffff;
       line-height: 1.1;
+      font-variant-numeric: tabular-nums;
     }
     .stat-label {
       font-size: 11px;
-      color: #888;
+      color: #8b8b95;
       margin-top: 4px;
     }
     .row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 9px 2px;
-      border-bottom: 1px solid #181818;
+      padding: 8px 2px;
+      border-bottom: 1px solid #18181e;
       font-size: 13px;
     }
     .row:last-of-type { border-bottom: none; }
@@ -64,12 +97,13 @@
       position: relative;
       width: 38px;
       height: 20px;
+      flex-shrink: 0;
     }
     .switch input { opacity: 0; width: 0; height: 0; }
     .slider {
       position: absolute;
       inset: 0;
-      background: #262626;
+      background: #26262e;
       border-radius: 99px;
       cursor: pointer;
       transition: 0.15s;
@@ -88,11 +122,11 @@
     input:checked + .slider { background: #ffffff; }
     input:checked + .slider:before {
       transform: translateX(18px);
-      background: #0a0a0a;
+      background: #0a0a0c;
     }
     .cta-btn {
       width: 100%;
-      margin-top: 10px;
+      margin-top: 8px;
       background: #fafafa;
       color: #09090b;
       border: 1px solid #ffffff;
@@ -103,24 +137,377 @@
       cursor: pointer;
     }
     .cta-btn:hover { background: #e4e4e7; }
+    .cta-btn.ghost {
+      background: #15151a;
+      color: #f4f4f5;
+      border-color: #2b2b34;
+    }
+    .cta-btn.ghost:hover { background: #202028; }
     .footer {
       margin-top: 10px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       font-size: 11px;
-      color: #666;
+      color: #71717a;
     }
     button.sec {
-      background: #171717;
-      border: 1px solid #2d2d2d;
-      color: #d4d4d4;
+      background: #17171d;
+      border: 1px solid #2d2d36;
+      color: #d4d4d8;
       border-radius: 6px;
       padding: 4px 10px;
       font-size: 11px;
       cursor: pointer;
     }
-    button.sec:hover { background: #262626; color: #fff; }
+    button.sec:hover { background: #262630; color: #fff; }
+
+    /* --- Song Finder (Shazam-inspired Monochrome) --- */
+    .sf-src-row {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .sf-src-btn {
+      flex: 1;
+      background: #141419;
+      border: 1px solid #272730;
+      color: #a1a1aa;
+      border-radius: 8px;
+      padding: 6px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .sf-src-btn.active {
+      background: #23232c;
+      border-color: #ffffff;
+      color: #ffffff;
+    }
+    .sf-detach-btn {
+      width: 32px;
+      background: #141419;
+      border: 1px solid #272730;
+      color: #a1a1aa;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .sf-detach-btn:hover { color: #ffffff; border-color: #52525b; }
+
+    .sf-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 14px 8px 10px;
+      background: radial-gradient(circle at 50% 42%, #191922 0%, #0f0f13 70%);
+      border: 1px solid #22222a;
+      border-radius: 14px;
+      margin-bottom: 10px;
+    }
+    .sf-listen-wrap {
+      position: relative;
+      width: 112px;
+      height: 112px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .sf-listen-btn {
+      position: relative;
+      width: 92px;
+      height: 92px;
+      border-radius: 50%;
+      border: 2px solid #ffffff;
+      background: #fafafa;
+      color: #09090b;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      cursor: pointer;
+      z-index: 2;
+      transition: transform 140ms ease, background 160ms ease, color 160ms ease;
+      box-shadow: 0 0 28px rgba(255, 255, 255, 0.16);
+    }
+    .sf-listen-btn:hover { transform: scale(1.04); }
+    .sf-listen-btn:active { transform: scale(0.97); }
+    .sf-listen-btn.is-listening {
+      background: #09090b;
+      color: #ffffff;
+      box-shadow: 0 0 32px rgba(255, 255, 255, 0.28);
+    }
+    .sf-listen-btn.is-busy {
+      background: #18181f;
+      color: #e4e4e7;
+      border-color: #71717a;
+      cursor: wait;
+    }
+    .sf-listen-btn::before,
+    .sf-listen-btn::after {
+      content: "";
+      position: absolute;
+      inset: -4px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(255, 255, 255, 0.55);
+      opacity: 0;
+      pointer-events: none;
+    }
+    .sf-listen-btn.is-listening::before {
+      animation: sfRadar 1.5s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+    }
+    .sf-listen-btn.is-listening::after {
+      animation: sfRadar 1.5s cubic-bezier(0.2, 0.6, 0.3, 1) 0.75s infinite;
+    }
+    @keyframes sfRadar {
+      0% { transform: scale(0.96); opacity: 0.75; }
+      100% { transform: scale(1.48); opacity: 0; }
+    }
+    .sf-icon {
+      width: 26px;
+      height: 26px;
+    }
+    .sf-listen-label {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+    }
+    .sf-eq {
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      gap: 3px;
+      height: 30px;
+      margin-top: 10px;
+    }
+    .sf-bar {
+      width: 4px;
+      height: 4px;
+      border-radius: 99px;
+      background: #ffffff;
+      opacity: 0.28;
+      transition: height 60ms linear;
+    }
+    .sf-status {
+      font-size: 11px;
+      color: #a1a1aa;
+      text-align: center;
+      margin-top: 8px;
+      line-height: 1.4;
+      min-height: 16px;
+      overflow-wrap: anywhere;
+    }
+    .sf-status.is-err { color: #fca5a5; }
+    .sf-status.is-ok { color: #86efac; }
+
+    .sf-card {
+      background: #131318;
+      border: 1px solid #2b2b35;
+      border-radius: 12px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    .sf-card-top {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .sf-cover-box {
+      width: 54px;
+      height: 54px;
+      border-radius: 8px;
+      background: #1e1e26;
+      border: 1px solid #30303b;
+      overflow: hidden;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .sf-cover {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .sf-cover-fallback {
+      font-size: 22px;
+      color: #a1a1aa;
+    }
+    .sf-info {
+      min-width: 0;
+      flex: 1;
+    }
+    .sf-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: #ffffff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sf-artist {
+      font-size: 12px;
+      color: #d4d4d8;
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sf-meta {
+      font-size: 10px;
+      color: #8b8b96;
+      margin-top: 3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sf-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 9px;
+    }
+    .sf-act {
+      flex: 1 1 auto;
+      background: #1b1b22;
+      border: 1px solid #2f2f3b;
+      color: #f4f4f5;
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+    }
+    .sf-act:hover { background: #272732; }
+    .sf-act.primary {
+      background: #fafafa;
+      color: #09090b;
+      border-color: #ffffff;
+    }
+
+    .sf-hist-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 700;
+      color: #a1a1aa;
+      margin-bottom: 6px;
+    }
+    .sf-link-btn {
+      background: transparent;
+      border: none;
+      color: #8b8b96;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .sf-link-btn:hover { color: #ffffff; }
+    .sf-hist-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 136px;
+      overflow-y: auto;
+      margin-bottom: 10px;
+    }
+    .sf-hist-list::-webkit-scrollbar { width: 4px; }
+    .sf-hist-list::-webkit-scrollbar-thumb { background: #33333e; border-radius: 99px; }
+    .sf-hist-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #121217;
+      border: 1px solid #22222b;
+      border-radius: 8px;
+      padding: 7px 9px;
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+    }
+    .sf-hist-item:hover { border-color: #52525b; background: #181820; }
+    .sf-hist-text { min-width: 0; flex: 1; }
+    .sf-hist-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: #f4f4f5;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sf-hist-sub {
+      font-size: 10px;
+      color: #8b8b96;
+      margin-top: 1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sf-hist-tag {
+      font-size: 9px;
+      font-weight: 700;
+      color: #a1a1aa;
+      border: 1px solid #2d2d38;
+      border-radius: 4px;
+      padding: 2px 5px;
+      flex-shrink: 0;
+    }
+    .sf-empty {
+      font-size: 11px;
+      color: #6b6b76;
+      text-align: center;
+      padding: 10px 6px;
+      border: 1px dashed #23232c;
+      border-radius: 8px;
+    }
+
+    .sf-cfg-toggle {
+      width: 100%;
+      background: #121216;
+      border: 1px solid #23232b;
+      color: #a1a1aa;
+      border-radius: 8px;
+      padding: 6px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+    }
+    .sf-cfg-toggle:hover { color: #ffffff; }
+    .sf-cfg-body {
+      margin-top: 8px;
+      padding: 9px;
+      background: #121217;
+      border: 1px solid #24242e;
+      border-radius: 8px;
+    }
+    .sf-field {
+      width: 100%;
+      background: #0d0d11;
+      border: 1px solid #2b2b36;
+      color: #f4f4f5;
+      border-radius: 7px;
+      padding: 6px 8px;
+      font-size: 11px;
+      margin-top: 6px;
+      outline: none;
+    }
+    .sf-field:focus { border-color: #ffffff; }
+    .sf-hint {
+      font-size: 10px;
+      color: #8b8b95;
+      margin-top: 5px;
+      line-height: 1.35;
+    }
+    .sf-btn-pair {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+    }
   </style>
 </head>
 <body>
@@ -129,39 +516,109 @@
     <div class="badge" id="statusBadge">ACTIVE</div>
   </div>
 
-  <div class="stat-card">
-    <div class="stat-num" id="blockedCount">0</div>
-    <div class="stat-label">Quảng cáo &amp; popup đã chặn trên trình duyệt</div>
+  <div class="nav-tabs">
+    <button type="button" class="nav-tab active" id="tabBlockerBtn">Chặn QC</button>
+    <button type="button" class="nav-tab" id="tabFinderBtn">Tìm nhạc</button>
   </div>
 
-  <div class="row">
-    <span>Bảo vệ tổng (Google Ads)</span>
-    <label class="switch"><input type="checkbox" id="enabled" /><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>Chặn YouTube Ads</span>
-    <label class="switch"><input type="checkbox" id="youtubeEnabled" /><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>Chặn Spotify Web Ads</span>
-    <label class="switch"><input type="checkbox" id="spotifyEnabled" /><span class="slider"></span></label>
-  </div>
-  <div class="row">
-    <span>Phụ đề YouTube kiểu MV</span>
-    <label class="switch"><input type="checkbox" id="mvSubEnabled" /><span class="slider"></span></label>
+  <!-- TAB 1: AD BLOCKER -->
+  <div id="blockerView">
+    <div class="stat-card">
+      <div class="stat-num" id="blockedCount">0</div>
+      <div class="stat-label">Quảng cáo &amp; popup đã chặn trên trình duyệt</div>
+    </div>
+
+    <div class="row">
+      <span>Bảo vệ tổng (Google Ads)</span>
+      <label class="switch"><input type="checkbox" id="enabled" /><span class="slider"></span></label>
+    </div>
+    <div class="row">
+      <span>Chặn YouTube Ads</span>
+      <label class="switch"><input type="checkbox" id="youtubeEnabled" /><span class="slider"></span></label>
+    </div>
+    <div class="row">
+      <span>Chặn Spotify Web Ads</span>
+      <label class="switch"><input type="checkbox" id="spotifyEnabled" /><span class="slider"></span></label>
+    </div>
+    <div class="row">
+      <span>Phụ đề YouTube kiểu MV</span>
+      <label class="switch"><input type="checkbox" id="mvSubEnabled" /><span class="slider"></span></label>
+    </div>
+
+    <button type="button" class="cta-btn" id="quickFindSongBtn">Nghe &amp; Tìm bài nhạc đang phát</button>
+    <button type="button" class="cta-btn ghost" id="openStudioBtn">Mở Studio Phụ đề [MV] trên YouTube</button>
+
+    <div class="footer" style="padding-top:10px;border-top:1px solid #1e1e24;">
+      <span id="otaMeta">OTA: sẵn có</span>
+      <button type="button" class="sec" id="syncOtaBtn">Cập nhật OTA</button>
+    </div>
+    <div class="footer">
+      <span>v1.7.0 • by Tran Thanh Dat</span>
+      <button type="button" class="sec" id="resetBtn">Reset số liệu</button>
+    </div>
   </div>
 
-  <button class="cta-btn" id="openStudioBtn">Mở Studio Phụ đề [MV] trên YouTube</button>
+  <!-- TAB 2: SONG FINDER (SHAZAM-STYLE) -->
+  <div id="finderView" style="display:none;">
+    <div class="sf-src-row">
+      <button type="button" class="sf-src-btn active" id="sfSourceTab">Âm thanh Tab này</button>
+      <button type="button" class="sf-src-btn" id="sfSourceMic">Micro ngoài</button>
+      <button type="button" class="sf-detach-btn" id="sfDetachBtn" title="Mở cửa sổ riêng (dùng cho Micro ngoài)">↗</button>
+    </div>
 
-  <div class="footer" style="padding-top:10px;border-top:1px solid #1e1e24;">
-    <span id="otaMeta">OTA: sẵn có</span>
-    <button class="sec" id="syncOtaBtn">Cập nhật OTA</button>
-  </div>
-  <div class="footer">
-    <span>v1.6.1 • by Tran Thanh Dat</span>
-    <button class="sec" id="resetBtn">Reset số liệu</button>
+    <div class="sf-stage">
+      <div class="sf-listen-wrap">
+        <button type="button" class="sf-listen-btn" id="sfListenBtn" title="Bấm để nghe & nhận diện bài hát">
+          <svg class="sf-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 18V5l12-2v13"></path>
+            <circle cx="6" cy="18" r="3"></circle>
+            <circle cx="18" cy="16" r="3"></circle>
+          </svg>
+          <span class="sf-listen-label" id="sfListenLabel">TÌM NHẠC</span>
+        </button>
+      </div>
+      <div class="sf-eq" id="sfEqBars"></div>
+      <div class="sf-status" id="sfStatus">Bấm nút trên để nghe âm thanh đang phát trên tab này.</div>
+    </div>
+
+    <div id="sfResultHost"></div>
+
+    <div class="sf-hist-head">
+      <span>Đã tìm gần đây <span id="sfHistoryCount"></span></span>
+      <button type="button" class="sf-link-btn" id="sfClearHistoryBtn" style="display:none;">Xóa hết</button>
+    </div>
+    <div class="sf-hist-list" id="sfHistoryList"></div>
+
+    <button type="button" class="sf-cfg-toggle" id="sfSettingsToggle">Cài đặt nguồn nhận diện (AudD / ACRCloud) ▼</button>
+    <div class="sf-cfg-body" id="sfSettingsBody" style="display:none;">
+      <select class="sf-field" id="sfProviderSelect" style="margin-top:0;">
+        <option value="audd">AudD (Miễn phí mặc định — không cần Key)</option>
+        <option value="acrcloud">ACRCloud (API riêng — kho nhạc cực lớn)</option>
+      </select>
+      <div id="sfAuddFields">
+        <input type="password" class="sf-field" id="sfAuddToken" placeholder="Để trống = dùng AudD miễn phí" />
+        <div class="sf-hint">Mặc định chạy ngay không cần key. Nếu hết lượt miễn phí ngày, lấy token tại dashboard.audd.io.</div>
+      </div>
+      <div id="sfAcrFields" style="display:none;">
+        <input type="text" class="sf-field" id="sfAcrHost" placeholder="Host (vd: identify-ap-southeast-1.acrcloud.com)" />
+        <input type="text" class="sf-field" id="sfAcrKey" placeholder="ACRCloud Access Key" />
+        <input type="password" class="sf-field" id="sfAcrSecret" placeholder="ACRCloud Access Secret" />
+        <div class="sf-hint">Lấy miễn phí tại console.acrcloud.com (tạo dự án Audio &amp; Video Recognition).</div>
+      </div>
+      <div class="sf-btn-pair">
+        <button type="button" class="sf-act primary" id="sfSaveCfgBtn">Lưu cài đặt</button>
+        <button type="button" class="sf-act" id="sfClearCfgBtn">Mặc định</button>
+      </div>
+      <div class="sf-hint" id="sfCfgStatus"></div>
+    </div>
+
+    <div class="footer">
+      <span>NullAd Song Finder v1.7.0</span>
+      <span>by Tran Thanh Dat</span>
+    </div>
   </div>
 
   <script src="popup.js"></script>
+  <script src="song_finder.js"></script>
 </body>
 </html>

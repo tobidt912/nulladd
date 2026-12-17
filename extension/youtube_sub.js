@@ -1158,6 +1158,7 @@
     }
     tabStyleBtn.addEventListener("click", () => setTab("style"));
     tabLyricsBtn.addEventListener("click", () => setTab("lyrics"));
+    refs.setTab = setTab;
 
     // --- TAB 1: STYLE STUDIO ---
     const tEnabled = makeToggleRow("Bật phụ đề kiểu MV (thay sub gốc YTB)", (v) => {
@@ -1610,6 +1611,16 @@
         if (changes.openMvPanelToken && !document.hidden) {
           mountIfReady();
           togglePanel(true);
+        }
+        if (changes.songFinderSearchLyrics && !document.hidden) {
+          const payload = changes.songFinderSearchLyrics.newValue;
+          if (payload && payload.query) {
+            mountIfReady();
+            togglePanel(true);
+            if (refs.setTab) refs.setTab("lyrics");
+            if (refs.lyricQuery) refs.lyricQuery.value = payload.query;
+            runLyricsSearch(payload.query);
+          }
         }
       });
     } catch (_) {}
