@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NullAd Companion",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "author": "Tran Thanh Dat",
   "description": "Chặn quảng cáo Google Ads, YouTube & Spotify Web + Phụ đề MV + Nhận diện nhạc (Song Finder) — by Tran Thanh Dat.",
   "permissions": [

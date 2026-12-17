@@ -17,10 +17,12 @@ const elOpenStudio = document.getElementById("openStudioBtn");
 const elQuickFind = document.getElementById("quickFindSongBtn");
 const elCount = document.getElementById("blockedCount");
 const elBadge = document.getElementById("statusBadge");
+const elDot = document.getElementById("brandDot");
 const elReset = document.getElementById("resetBtn");
 const elOta = document.getElementById("otaMeta");
 const elSyncOta = document.getElementById("syncOtaBtn");
 
+const navTabs = document.getElementById("navTabs");
 const tabBlockerBtn = document.getElementById("tabBlockerBtn");
 const tabFinderBtn = document.getElementById("tabFinderBtn");
 const blockerView = document.getElementById("blockerView");
@@ -33,10 +35,25 @@ if (urlParams.get("window") === "1") {
 
 function setPopupTab(name) {
   const isFinder = name === "finder";
+  if (navTabs) navTabs.classList.toggle("is-finder", isFinder);
   if (tabBlockerBtn) tabBlockerBtn.classList.toggle("active", !isFinder);
   if (tabFinderBtn) tabFinderBtn.classList.toggle("active", isFinder);
-  if (blockerView) blockerView.style.display = isFinder ? "none" : "block";
-  if (finderView) finderView.style.display = isFinder ? "block" : "none";
+  if (blockerView) {
+    blockerView.style.display = isFinder ? "none" : "block";
+    if (!isFinder) {
+      blockerView.classList.remove("view-enter");
+      void blockerView.offsetWidth;
+      blockerView.classList.add("view-enter");
+    }
+  }
+  if (finderView) {
+    finderView.style.display = isFinder ? "block" : "none";
+    if (isFinder) {
+      finderView.classList.remove("view-enter");
+      void finderView.offsetWidth;
+      finderView.classList.add("view-enter");
+    }
+  }
 }
 
 if (tabBlockerBtn) tabBlockerBtn.addEventListener("click", () => setPopupTab("blocker"));
@@ -55,13 +72,20 @@ if (elQuickFind) {
 }
 
 function renderOta(ver, rules) {
-  elOta.textContent = !ver || ver === "builtin" ? "OTA: sẵn có" : `OTA v${ver} (+${rules || 0} luật)`;
+  if (!elOta) return;
+  elOta.textContent =
+    !ver || ver === "builtin" ? "v1.7.1 • OTA sẵn có" : `v1.7.1 • OTA v${ver} (+${rules || 0})`;
 }
 
 function updateBadge(isOn) {
-  elBadge.textContent = isOn ? "ACTIVE" : "PAUSED";
-  elBadge.style.color = isOn ? "#ffffff" : "#737373";
-  elBadge.style.borderColor = isOn ? "#525252" : "#262626";
+  if (elBadge) {
+    elBadge.textContent = isOn ? "ACTIVE" : "PAUSED";
+    elBadge.style.color = isOn ? "#fafafa" : "#71717a";
+    elBadge.style.borderColor = isOn ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.06)";
+  }
+  if (elDot) {
+    elDot.classList.toggle("paused", !isOn);
+  }
 }
 
 function syncRuleset(enabled) {
@@ -117,12 +141,12 @@ elReset.addEventListener("click", () => {
 
 elSyncOta.addEventListener("click", () => {
   elSyncOta.disabled = true;
-  elSyncOta.textContent = "Đang tải...";
+  elSyncOta.textContent = "...";
   chrome.runtime.sendMessage({ type: "NULLAD_FORCE_SYNC_OTA" }, (res) => {
     void chrome.runtime.lastError;
     elSyncOta.disabled = false;
-    elSyncOta.textContent = "Cập nhật OTA";
+    elSyncOta.textContent = "OTA";
     if (res && res.ok) renderOta(res.version, res.rules);
-    else elOta.textContent = "Lỗi mạng OTA";
+    else elOta.textContent = "v1.7.1 • Lỗi OTA";
   });
 });

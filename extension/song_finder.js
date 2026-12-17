@@ -151,10 +151,13 @@
     const btnDetach = document.getElementById("sfDetachBtn");
     const listenBtn = document.getElementById("sfListenBtn");
     const listenLabel = document.getElementById("sfListenLabel");
+    const ringSvg = document.getElementById("sfRingSvg");
+    const progressRing = document.getElementById("sfProgressRing");
     const statusEl = document.getElementById("sfStatus");
     const eqWrap = document.getElementById("sfEqBars");
     const resultHost = document.getElementById("sfResultHost");
     const historyList = document.getElementById("sfHistoryList");
+    const historyHead = document.getElementById("sfHistHead");
     const historyClearBtn = document.getElementById("sfClearHistoryBtn");
     const historyCountEl = document.getElementById("sfHistoryCount");
     const settingsToggle = document.getElementById("sfSettingsToggle");
@@ -170,6 +173,9 @@
     const clearCfgBtn = document.getElementById("sfClearCfgBtn");
     const cfgStatusEl = document.getElementById("sfCfgStatus");
 
+    const RING_CIRCUMFERENCE = 2 * Math.PI * 52;
+    const BAR_COUNT = 18;
+
     let sourceMode = params.get("source") === "mic" || isDetachedWindow ? "mic" : "tab";
     let listening = false;
     let recognizing = false;
@@ -180,11 +186,12 @@
     let countdownTimer = null;
     let rafId = null;
     let eqBars = [];
+    let smoothLevels = new Float32Array(BAR_COUNT);
 
-    // Build 16 equalizer bars once via pure DOM
+    // Build 18 GPU-composited equalizer bars once via pure DOM
     if (eqWrap) {
       while (eqWrap.firstChild) eqWrap.removeChild(eqWrap.firstChild);
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < BAR_COUNT; i++) {
         const bar = h("span", { className: "sf-bar" });
         eqWrap.appendChild(bar);
         eqBars.push(bar);
@@ -195,6 +202,12 @@
       btnDetach.style.display = "none";
     }
 
+    function setRingProgress(frac) {
+      if (!progressRing) return;
+      const clamped = Math.max(0, Math.min(1, frac));
+      progressRing.style.strokeDashoffset = (RING_CIRCUMFERENCE * (1 - clamped)).toFixed(2);
+    }
+
     function setSourceMode(mode) {
       if (listening || recognizing) return;
       sourceMode = mode === "mic" ? "mic" : "tab";
@@ -202,8 +215,8 @@
       if (btnSourceMic) btnSourceMic.classList.toggle("active", sourceMode === "mic");
       setStatus(
         sourceMode === "tab"
-          ? "Bấm nút trên để nghe âm thanh đang phát trên tab này."
-          : "Bấm nút trên để nghe nhạc qua Micro của máy."
+          ? "Bấm để nghe âm thanh đang phát trên tab này"
+          : "Bấm để nghe nhạc qua Micro của máy"
       );
     }
 
@@ -214,9 +227,10 @@
     }
 
     function resetEqBars() {
+      smoothLevels.fill(0.14);
       eqBars.forEach((b) => {
-        b.style.height = "4px";
-        b.style.opacity = "0.28";
+        b.style.transform = "scaleY(0.14)";
+        b.style.opacity = "0.2";
       });
     }
 
@@ -255,10 +269,16 @@
     }
 
     function setVisualState(state, labelText) {
-      if (!listenBtn || !listenLabel) return;
-      listenBtn.classList.toggle("is-listening", state === "listening");
-      listenBtn.classList.toggle("is-busy", state === "recognizing");
-      listenLabel.textContent = labelText;
+      if (listenBtn) {
+        listenBtn.classList.toggle("is-listening", state === "listening");
+        listenBtn.classList.toggle("is-busy", state === "recognizing");
+      }
+      if (ringSvg) {
+        ringSvg.classList.toggle("is-listening", state === "listening");
+        ringSvg.classList.toggle("is-busy", state === "recognizing");
+      }
+      if (state === "idle") setRingProgress(0);
+      if (listenLabel) listenLabel.textContent = labelText;
     }
 
     function renderResultCard(song) {
@@ -281,10 +301,22 @@
       const metaBits = [];
       if (song.album && song.album.toLowerCase() !== song.title.toLowerCase()) metaBits.push(song.album);
       if (song.releaseDate) metaBits.push(song.releaseDate.slice(0, 4));
-      if (song.timecode) metaBits.push(`Khớp tại ${song.timecode}`);
+      if (song.timecode) metaBits.push(song.timecode);
+
+      const titleRowChildren = [h("div", { className: "sf-title", text: song.title })];
+      if (song.songLink || song.appleMusicUrl) {
+        const extBtn = h("button", {
+          type: "button",
+          className: "sf-ext-pill",
+          text: "↗",
+          title: "Mở link bài hát",
+        });
+        extBtn.addEventListener("click", () => openExternalUrl(song.songLink || song.appleMusicUrl));
+        titleRowChildren.push(extBtn);
+      }
 
       const info = h("div", { className: "sf-info" }, [
-        h("div", { className: "sf-title", text: song.title }),
+        h("div", { className: "sf-title-row" }, titleRowChildren),
         h("div", { className: "sf-artist", text: song.artist }),
         metaBits.length > 0
           ? h("div", { className: "sf-meta", text: metaBits.join(" • ") })
@@ -296,17 +328,6 @@
 
       const btnSp = h("button", { type: "button", className: "sf-act", text: "Spotify" });
       btnSp.addEventListener("click", () => openExternalUrl(song.spotifyUrl));
-
-      const btnCopy = h("button", { type: "button", className: "sf-act", text: "Copy tên" });
-      btnCopy.addEventListener("click", () => {
-        const full = `${song.artist} - ${song.title}`;
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(full).then(() => {
-            btnCopy.textContent = "Đã chép!";
-            setTimeout(() => (btnCopy.textContent = "Copy tên"), 1300);
-          });
-        }
-      });
 
       const btnLyrics = h("button", {
         type: "button",
@@ -324,9 +345,9 @@
             },
           },
           () => {
-            btnLyrics.textContent = "Đã gửi!";
+            btnLyrics.textContent = "Đã gửi";
             if (!isDetachedWindow) {
-              setTimeout(() => window.close(), 320);
+              setTimeout(() => window.close(), 280);
             } else {
               setTimeout(() => (btnLyrics.textContent = "Lời MV"), 1200);
             }
@@ -334,16 +355,20 @@
         );
       });
 
-      const actions = [btnYt, btnSp, btnCopy, btnLyrics];
-      if (song.songLink || song.appleMusicUrl) {
-        const btnLink = h("button", { type: "button", className: "sf-act", text: "Nghe" });
-        btnLink.addEventListener("click", () => openExternalUrl(song.songLink || song.appleMusicUrl));
-        actions.push(btnLink);
-      }
+      const btnCopy = h("button", { type: "button", className: "sf-act", text: "Copy" });
+      btnCopy.addEventListener("click", () => {
+        const full = `${song.artist} - ${song.title}`;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(full).then(() => {
+            btnCopy.textContent = "Đã chép";
+            setTimeout(() => (btnCopy.textContent = "Copy"), 1200);
+          });
+        }
+      });
 
       const card = h("div", { className: "sf-card" }, [
         h("div", { className: "sf-card-top" }, [coverBox, info]),
-        h("div", { className: "sf-actions" }, actions),
+        h("div", { className: "sf-actions" }, [btnYt, btnSp, btnLyrics, btnCopy]),
       ]);
       resultHost.appendChild(card);
     }
@@ -353,17 +378,26 @@
       const list = Array.isArray(items) ? items : [];
       if (historyCountEl) historyCountEl.textContent = list.length ? `(${list.length})` : "";
       if (historyClearBtn) historyClearBtn.style.display = list.length ? "inline-block" : "none";
+      if (historyHead) historyHead.style.display = list.length ? "flex" : "none";
 
       while (historyList.firstChild) historyList.removeChild(historyList.firstChild);
-      if (list.length === 0) {
-        historyList.appendChild(
-          h("div", { className: "sf-empty", text: "Chưa có bài nhạc nào được nhận diện." })
-        );
-        return;
-      }
+      if (list.length === 0) return;
 
       list.forEach((song) => {
+        const thumb = h("div", { className: "sf-hist-thumb" });
+        if (song.coverUrl) {
+          const im = h("img", { src: song.coverUrl, alt: "" });
+          im.addEventListener("error", () => {
+            im.remove();
+            thumb.textContent = "♪";
+          });
+          thumb.appendChild(im);
+        } else {
+          thumb.textContent = "♪";
+        }
+
         const row = h("button", { type: "button", className: "sf-hist-item" }, [
+          thumb,
           h("div", { className: "sf-hist-text" }, [
             h("div", { className: "sf-hist-title", text: song.title }),
             h("div", {
@@ -371,11 +405,10 @@
               text: `${song.artist}${song.foundAt ? ` • ${formatRelativeTime(song.foundAt)}` : ""}`,
             }),
           ]),
-          h("span", { className: "sf-hist-tag", text: song.engine || "AudD" }),
         ]);
         row.addEventListener("click", () => {
           renderResultCard(song);
-          setStatus(`Đã chọn từ lịch sử: ${song.title}`, "ok");
+          setStatus(`${song.title} — ${song.artist}`, "ok");
         });
         historyList.appendChild(row);
       });
@@ -517,9 +550,14 @@
       listening = true;
       activeStream = stream;
 
+      const startedAt = Date.now();
       const AC = window.AudioContext || window.webkitAudioContext;
       let maxObservedPeak = 0;
       let analyserSampled = false;
+      let analyser = null;
+      let freqData = null;
+      let timeData = null;
+
       if (AC) {
         try {
           activeAudioCtx = new AC();
@@ -531,36 +569,45 @@
           if (sourceMode === "tab") {
             srcNode.connect(activeAudioCtx.destination);
           }
-          const analyser = activeAudioCtx.createAnalyser();
+          analyser = activeAudioCtx.createAnalyser();
           analyser.fftSize = 128;
-          analyser.smoothingTimeConstant = 0.76;
+          analyser.smoothingTimeConstant = 0.8;
           srcNode.connect(analyser);
-
-          const freqData = new Uint8Array(analyser.frequencyBinCount);
-          const timeData = new Uint8Array(analyser.fftSize);
-          const drawFrame = () => {
-            if (!listening) return;
-            analyser.getByteFrequencyData(freqData);
-            analyser.getByteTimeDomainData(timeData);
-            if (activeAudioCtx && activeAudioCtx.state === "running") {
-              analyserSampled = true;
-              for (let i = 0; i < timeData.length; i++) {
-                const amp = Math.abs((timeData[i] - 128) / 128);
-                if (amp > maxObservedPeak) maxObservedPeak = amp;
-              }
-            }
-            const step = Math.max(1, Math.floor(freqData.length / eqBars.length));
-            for (let i = 0; i < eqBars.length; i++) {
-              const v = freqData[Math.min(freqData.length - 1, i * step + 1)] || 0;
-              const px = Math.max(4, Math.round((v / 255) * 28));
-              eqBars[i].style.height = `${px}px`;
-              eqBars[i].style.opacity = String(0.32 + (v / 255) * 0.68);
-            }
-            rafId = requestAnimationFrame(drawFrame);
-          };
-          rafId = requestAnimationFrame(drawFrame);
-        } catch (_) {}
+          freqData = new Uint8Array(analyser.frequencyBinCount);
+          timeData = new Uint8Array(analyser.fftSize);
+        } catch (_) {
+          analyser = null;
+        }
       }
+
+      const drawFrame = () => {
+        if (!listening) return;
+        const progress = Math.min(1, (Date.now() - startedAt) / RECORD_DURATION_MS);
+        setRingProgress(progress);
+
+        if (analyser && freqData && timeData) {
+          analyser.getByteFrequencyData(freqData);
+          analyser.getByteTimeDomainData(timeData);
+          if (activeAudioCtx && activeAudioCtx.state === "running") {
+            analyserSampled = true;
+            for (let i = 0; i < timeData.length; i++) {
+              const amp = Math.abs((timeData[i] - 128) / 128);
+              if (amp > maxObservedPeak) maxObservedPeak = amp;
+            }
+          }
+          const step = Math.max(1, Math.floor(freqData.length / eqBars.length));
+          for (let i = 0; i < eqBars.length; i++) {
+            const v = freqData[Math.min(freqData.length - 1, i * step + 1)] || 0;
+            const target = Math.max(0.14, v / 255);
+            smoothLevels[i] += (target - smoothLevels[i]) * 0.36;
+            const lvl = smoothLevels[i];
+            eqBars[i].style.transform = `scaleY(${lvl.toFixed(3)})`;
+            eqBars[i].style.opacity = (0.22 + lvl * 0.78).toFixed(2);
+          }
+        }
+        rafId = requestAnimationFrame(drawFrame);
+      };
+      rafId = requestAnimationFrame(drawFrame);
 
       const mimeType = pickRecorderMime();
       const chunks = [];
@@ -579,13 +626,12 @@
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
       };
 
-      const startedAt = Date.now();
       setVisualState("listening", "ĐANG NGHE");
       setStatus(`Đang lắng nghe giai điệu... ${Math.ceil(RECORD_DURATION_MS / 1000)}s`);
 
       countdownTimer = setInterval(() => {
         const remain = Math.max(0, Math.ceil((RECORD_DURATION_MS - (Date.now() - startedAt)) / 1000));
-        setStatus(`Đang lắng nghe giai điệu... ${remain}s (bấm lại để hủy)`);
+        setStatus(`Đang lắng nghe... ${remain}s (bấm lại để dừng)`);
       }, 250);
 
       recorder.onstop = async () => {
@@ -665,6 +711,7 @@
                 setStatus((res && res.error) || "Không kết nối được dịch vụ nhận diện nhạc.", "err");
                 if (res && res.quotaExceeded && settingsBody) {
                   settingsBody.style.display = "block";
+                  if (settingsToggle) settingsToggle.classList.add("active");
                 }
                 return;
               }
@@ -726,9 +773,7 @@
       settingsToggle.addEventListener("click", () => {
         const opening = settingsBody.style.display === "none";
         settingsBody.style.display = opening ? "block" : "none";
-        settingsToggle.textContent = opening
-          ? "Ẩn cài đặt nguồn nhận diện ▲"
-          : "Cài đặt nguồn nhận diện (AudD / ACRCloud) ▼";
+        settingsToggle.classList.toggle("active", opening);
       });
     }
 
