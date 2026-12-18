@@ -3,15 +3,7 @@ use flate2::read::{DeflateDecoder, GzDecoder};
 use serde_json::Value;
 use std::io::Read;
 
-const AD_OBJECT_KEYS: &[&str] = &[
-    "adPlacements",
-    "playerAds",
-    "adSlots",
-    "adBreakHeartbeatParams",
-    "adBreakParams",
-    "adNextParams",
-    "adThrottlingParams",
-    "adLoggingData",
+const AD_RENDERER_KEYS: &[&str] = &[
     "adPlacementRenderer",
     "adSlotRenderer",
     "adInfoRenderer",
@@ -39,8 +31,17 @@ const AD_OBJECT_KEYS: &[&str] = &[
     "linearAdSequenceRenderer",
     "instreamVideoAdRenderer",
     "playerLegacyDesktopWatchAdsRenderer",
-    "fulfillmentContent",
-    "slotEntryTriggerData",
+];
+
+const AD_PROP_KEYS: &[&str] = &[
+    "adPlacements",
+    "playerAds",
+    "adSlots",
+    "adBreakHeartbeatParams",
+    "adBreakParams",
+    "adNextParams",
+    "adThrottlingParams",
+    "adLoggingData",
 ];
 
 const COSMETIC_CSS: &str = "ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-sparkles-web-renderer,ytd-promoted-sparkles-text-search-renderer,ytd-promoted-video-renderer,ytd-compact-promoted-video-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,ytd-companion-slot-renderer,ytd-action-companion-ad-renderer,ytd-display-ad-renderer,ytd-video-masthead-ad-v3-renderer,ytd-player-legacy-desktop-watch-ads-renderer,ytd-ads-engagement-panel-content-renderer,ytd-engagement-panel-section-list-renderer[target-id='engagement-panel-ads'],#player-ads,#masthead-ad,#offer-module,.ytp-ad-overlay-container,.ytp-ad-text-overlay,.ytp-ad-module,.ytp-ad-player-overlay-layout,.ytp-ad-action-interstitial{display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;overflow:hidden!important;}";
@@ -127,15 +128,26 @@ pub fn scrub_multipart_json(raw: &[u8]) -> Option<(Vec<u8>, usize)> {
     }
 }
 
+fn is_ad_renderer_key(k: &str) -> bool {
+    AD_RENDERER_KEYS.iter().any(|&ad| ad == k)
+}
+
 fn is_ad_key(k: &str) -> bool {
-    AD_OBJECT_KEYS.iter().any(|&ad| ad == k)
+    is_ad_renderer_key(k) || AD_PROP_KEYS.iter().any(|&ad| ad == k)
 }
 
 fn array_item_is_ad(item: &Value) -> bool {
     let Some(map) = item.as_object() else {
         return false;
     };
-    if map.keys().any(|k| is_ad_key(k)) {
+    if map.contains_key("playerResponse")
+        || map.contains_key("watchNextResponse")
+        || map.contains_key("videoDetails")
+        || map.contains_key("streamingData")
+    {
+        return false;
+    }
+    if map.keys().any(|k| is_ad_renderer_key(k)) {
         return true;
     }
     if let Some(panel) = map
@@ -158,7 +170,7 @@ fn array_item_is_ad(item: &Value) -> bool {
     }
     if let Some(rich) = map.get("richItemRenderer").and_then(Value::as_object) {
         if let Some(content) = rich.get("content").and_then(Value::as_object) {
-            if content.keys().any(|k| is_ad_key(k)) {
+            if content.keys().any(|k| is_ad_renderer_key(k)) {
                 return true;
             }
         }
