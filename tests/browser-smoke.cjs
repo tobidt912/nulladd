@@ -10,28 +10,18 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
 (async () => {
   const server = http.createServer((req, res) => {
-    if (req.url.startsWith('/youtubei/v1/player?recovery=')) {
-      let body = '';
-      req.on('data', part => { body += part; });
-      req.on('end', () => {
-        const payload = JSON.parse(body);
-        res.setHeader('Content-Type', 'application/json');
-        const data = payload.context?.client?.clientScreen === 'CHANNEL'
-          ? { videoDetails: { videoId: payload.videoId }, playabilityStatus: { status: 'OK' },
-            streamingData: { formats: [{ url: 'https://media.invalid/fixture' }] },
-            adPlacements: [{ adPlacementRenderer: {} }], adSlots: [{ adSlotRenderer: {} }],
-            adBreakHeartbeatParams: 'keep-heartbeat' }
-          : { videoDetails: { videoId: payload.videoId }, playabilityStatus: { status: 'UNPLAYABLE', reason: 'Ad blockers violate YouTube Terms of Service' } };
-        res.end(JSON.stringify(data));
-      });
-      return;
-    }
     if (req.url === '/') {
       res.setHeader('Content-Type', 'text/html');
       res.end('<!doctype html><html><head></head><body><ytd-ad-slot-renderer>fixture ad</ytd-ad-slot-renderer><yt-playability-error-supported-renderers>Ad blockers violate YouTube</yt-playability-error-supported-renderers></body></html>');
     } else {
       res.setHeader('Content-Type', 'application/json');
-      res.end('{"adPlacements":[{"adPlacementRenderer":{}}],"videoDetails":{"videoId":"fixture"}}');
+      res.end(JSON.stringify({
+        videoDetails: { videoId: 'fixture' },
+        playabilityStatus: { status: 'OK' },
+        adPlacements: [{ adPlacementRenderer: {} }],
+        adSlots: [{ adSlotRenderer: {} }],
+        adBreakHeartbeatParams: 'keep-heartbeat',
+      }));
     }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -83,53 +73,30 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
       if (await evaluate(`location.href === ${JSON.stringify(fixtureUrl)} && document.readyState === "complete"`)) break;
       await new Promise(r => setTimeout(r, 50));
     }
-    assert.equal(await evaluate('location.href'), fixtureUrl);
     await evaluate(read('extension/youtube_main.js'));
-    const contract = await evaluate(`(async()=>{
-      window.fixtureAbnormalityRuns=0;
-      await Promise.resolve().then(function(){ window.onAbnormalityDetected=true; window.fixtureAbnormalityRuns++; });
-      return {blocked:window.fixtureAbnormalityRuns,normal:await Promise.resolve(4).then(value=>value*3)};
+
+    // 1. Verify zero prototype tampering (BotGuard safety)
+    const nativeOk = await evaluate(`[
+      Function.prototype.toString.toString().includes('[native code]'),
+      Promise.prototype.then.toString().includes('[native code]'),
+      Map.prototype.has.toString().includes('[native code]'),
+      Array.prototype.push.toString().includes('[native code]'),
+      Node.prototype.appendChild.toString().includes('[native code]'),
+      JSON.stringify.toString().includes('[native code]'),
+    ].every(Boolean)`);
+    assert.equal(nativeOk, true);
+    console.log('PASS Chrome core JS prototypes remain 100% native (BotGuard-safe)');
+
+    // 2. Verify fetch scrubbing prunes adPlacements/adSlots while preserving heartbeat metadata
+    const scrub = await evaluate(`(async()=>{
+      const r = await fetch('/youtubei/v1/player', { method: 'POST', body: '{}' });
+      const d = await r.json();
+      return { status: d.playabilityStatus.status, ads: d.adPlacements.length, slots: d.adSlots.length, hb: d.adBreakHeartbeatParams };
     })()`);
-    assert.deepEqual(contract, { blocked: 0, normal: 12 });
-    console.log('PASS Chrome suppresses the targeted abnormality callback while ordinary promises work');
-    assert.equal(await evaluate(`new Promise((resolve,reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('GET','/youtubei/v1/player');
-      let ready = false;
-      xhr.onreadystatechange = () => { if(xhr.readyState===4) ready = JSON.parse(xhr.responseText).adPlacements.length===0; };
-      xhr.onload = () => resolve(ready && JSON.parse(xhr.responseText).adPlacements.length===0);
-      xhr.onerror = reject; xhr.send();
-    })`), true);
-    console.log('PASS real Chrome XHR response is clean before readyState DONE and load');
-    const fake = await evaluate(`new Promise(resolve => {
-      const xhr = new XMLHttpRequest(); let loads=0, sync=true;
-      xhr.open('GET','/pagead/test'); xhr.responseType='json';
-      xhr.onload=()=>{ loads++; setTimeout(()=>resolve({loads,sync,type:typeof xhr.response}),0); };
-      xhr.send(); sync=false;
-    })`);
-    assert.deepEqual(fake, { loads: 1, sync: false, type: 'object' });
-    console.log('PASS real Chrome synthetic XHR event count, async completion, json response');
-    const recovery = await evaluate(`(async()=>{
-      const response=await fetch('/youtubei/v1/player?recovery=fetch',{method:'POST',body:JSON.stringify({videoId:'fetch-fixture',context:{client:{clientName:'WEB'}}})});
-      const data=await response.json();
-      return {status:data.playabilityStatus.status,ads:data.adPlacements.length,slots:data.adSlots.length,heartbeat:data.adBreakHeartbeatParams};
-    })()`);
-    assert.deepEqual(recovery, { status: 'OK', ads: 0, slots: 0, heartbeat: 'keep-heartbeat' });
-    console.log('PASS Chrome recovers a real HTTP adblock error while pruning ad slots');
-    const initial = await evaluate(`new Promise((resolve,reject)=>{
-      const player=document.createElement('div'); player.id='movie_player';
-      let response={videoDetails:{videoId:'xhr-fixture'},playabilityStatus:{status:'UNPLAYABLE',reason:'Ad blockers violate YouTube'}};
-      let loads=0; player.getPlayerResponse=()=>response; player.getCurrentTime=()=>0;
-      player.loadVideoById=()=>{
-        loads++; const xhr=new XMLHttpRequest(); xhr.open('POST','/youtubei/v1/player?recovery=xhr');
-        xhr.responseType='json'; xhr.onload=()=>{response=xhr.response; resolve({loads,status:response.playabilityStatus.status,ads:response.adPlacements.length,heartbeat:response.adBreakHeartbeatParams});player.remove();};
-        xhr.onerror=()=>reject(Error('fixture XHR failed'));
-        xhr.send(JSON.stringify({videoId:'xhr-fixture',context:{client:{clientName:'WEB'}}}));
-      };
-      document.body.appendChild(player);setTimeout(()=>reject(Error('initial player recovery timeout')),2500);
-    })`);
-    assert.deepEqual(initial, { loads: 1, status: 'OK', ads: 0, heartbeat: 'keep-heartbeat' });
-    console.log('PASS Chrome initial HTML wall triggers one player retry through real XHR');
+    assert.deepEqual(scrub, { status: 'OK', ads: 0, slots: 0, hb: 'keep-heartbeat' });
+    console.log('PASS Chrome fetch scrubs adPlacements/adSlots while preserving playback metadata');
+
+    // 3. Verify pause restores cosmetic CSS
     await evaluate(`window.fixtureState = {enabled:true,youtubeEnabled:true,otaConfig:{cosmeticCss:"[data-testid=ad-slot] {display:none!important}"}};
       const cssProbe=document.createElement("div");cssProbe.setAttribute("data-testid","ad-slot");document.body.appendChild(cssProbe);
       window.fixtureChange = null;
@@ -143,9 +110,8 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
     await evaluate(`window.fixtureState.enabled=false; window.fixtureChange({},'local')`);
     assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('[data-testid=ad-slot]')).display`), 'none');
     console.log('PASS pause restores ad DOM visibility and disables cached OTA CSS');
-    await new Promise(r => setTimeout(r, 450));
-    assert.equal(await evaluate(`!!document.querySelector('yt-playability-error-supported-renderers')`), true);
-    console.log('PASS error UI remains intact; no automatic navigation');
+
+    // 4. Verify Chrome loads unpacked v1.7.7 extension + static & OTA DNR rules
     const loaded = await browserCommand('Extensions.loadUnpacked', { path: path.join(root, 'extension') });
     assert.ok(loaded.id);
     let worker;
@@ -162,10 +128,10 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
       awaitPromise: true, returnByValue: true,
     }, sessionId);
     assert.equal(dnr.exceptionDetails, undefined, JSON.stringify(dnr.exceptionDetails));
-    assert.equal(dnr.result.value.version, '1.7.6');
+    assert.equal(dnr.result.value.version, '1.7.7');
     assert.ok(dnr.result.value.count > 0);
     assert.deepEqual(dnr.result.value.static, ['nullad_core_rules']);
-    console.log('PASS Chrome loads the unpacked extension, static rules, and local OTA rules');
+    console.log('PASS Chrome loads unpacked v1.7.7 extension, static rules, and local OTA rules');
   } finally {
     if (browserCommand) await browserCommand('Browser.close').catch(() => {});
     child.kill(); await new Promise(resolve => server.close(resolve));

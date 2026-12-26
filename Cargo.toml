@@ -1,6 +1,6 @@
 [package]
 name = "nullad"
-version = "1.7.6"
+version = "1.7.7"
 edition = "2021"
 description = "NullAd — Native Windows Ad Blocker for Google Ads, YouTube & Spotify — by Tran Thanh Dat"
 authors = ["Tran Thanh Dat"]

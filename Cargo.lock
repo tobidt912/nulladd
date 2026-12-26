@@ -3045,7 +3045,7 @@ dependencies = [
 
 [[package]]
 name = "nullad"
-version = "1.7.6"
+version = "1.7.7"
 dependencies = [
  "brotli",
  "chrono",

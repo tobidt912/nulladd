@@ -74,7 +74,7 @@ if (elQuickFind) {
 function renderOta(ver, rules) {
   if (!elOta) return;
   elOta.textContent =
-    !ver || ver === "builtin" ? "v1.7.6 • OTA sẵn có" : `v1.7.6 • OTA v${ver} (+${rules || 0})`;
+    !ver || ver === "builtin" ? "v1.7.7 • OTA sẵn có" : `v1.7.7 • OTA v${ver} (+${rules || 0})`;
 }
 
 function updateBadge(isOn) {
@@ -147,6 +147,6 @@ elSyncOta.addEventListener("click", () => {
     elSyncOta.disabled = false;
     elSyncOta.textContent = "OTA";
     if (res && res.ok) renderOta(res.version, res.rules);
-    else elOta.textContent = "v1.7.6 • Lỗi OTA";
+    else elOta.textContent = "v1.7.7 • Lỗi OTA";
   });
 });
