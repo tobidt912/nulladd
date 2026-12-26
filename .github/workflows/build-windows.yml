@@ -10,6 +10,8 @@ on:
       - "src/**"
       - "ui/**"
       - "extension/**"
+      - "ota/**"
+      - "tests/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "build.rs"
@@ -67,6 +69,9 @@ jobs:
       - name: Run Rust unit & proxy tests
         run: cargo test
 
+      - name: Check Companion Extension behavior
+        run: node --test tests/*.test.cjs
+
       - name: Build Windows release binary
         run: cargo build --release
 
@@ -75,7 +80,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item -Path "target\release\nullad.exe" -Destination "dist\NullAd-Windows-x64.exe" -Force
-          Compress-Archive -Path "extension\*" -DestinationPath "dist\NullAd-Chrome-Extension.zip" -Force
+          $extensionFiles = Get-ChildItem -LiteralPath extension -Force | Where-Object { $_.Name -ne '_metadata' }
+          Compress-Archive -Path $extensionFiles.FullName -DestinationPath "dist\NullAd-Chrome-Extension.zip" -Force
           Get-ChildItem dist | Select-Object Name, @{N='SizeMB';E={[math]::Round($_.Length/1MB,2)}}
 
       - name: Upload Windows artifacts

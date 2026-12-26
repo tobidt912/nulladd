@@ -235,6 +235,13 @@ impl FilterEngine {
             return FilterDecision::Block(EventKind::Custom);
         }
 
+        // CONNECT has no page initiator. Keep the exact playback probe hosts reachable
+        // when YouTube filtering is enabled; explicit user blacklist rules still win above.
+        if sets.block_youtube && matches!(host.as_str(),
+            "static.doubleclick.net" | "googleadservices.com" | "www.googleadservices.com") {
+            return FilterDecision::Allow;
+        }
+
         if sets.protected_exact.contains(&host) {
             return FilterDecision::Allow;
         }
@@ -270,15 +277,11 @@ impl FilterEngine {
             return false;
         }
         let p = path.to_ascii_lowercase();
-        p.starts_with("/pagead/")
-            || p.starts_with("/ptracking")
-            || p.starts_with("/api/stats/ads")
-            || p.starts_with("/get_midroll_info")
-            || p.contains("/pcs/activeview")
-            || p.contains("adformat=")
+        // Do not hard-block YouTube network bait probes (/pagead/, /ptracking, /api/stats/ads, /pcs/activeview);
+        // YouTube JSON responses are already scrubbed cleanly in youtube.rs.
+        p.contains("adformat=")
             || p.contains("&ad_type=")
             || p.contains("?ad_type=")
-            || (p.starts_with("/youtubei/v1/log_event") && p.contains("ad"))
     }
 
     pub fn is_spotify_ad_path(&self, host: &str, path: &str) -> bool {
@@ -429,6 +432,19 @@ fn is_valid_domain(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allows_youtube_probe_hosts_without_allowing_all_ad_hosts() {
+        let engine = FilterEngine::new(&AppConfig::default());
+        for host in ["static.doubleclick.net", "googleadservices.com", "www.googleadservices.com"] {
+            assert_eq!(engine.classify_host(host), FilterDecision::Allow, "{host}");
+        }
+        assert_eq!(engine.classify_host("googleads.g.doubleclick.net"), FilterDecision::Block(EventKind::Google));
+        let mut cfg = AppConfig::default();
+        cfg.custom_blacklist.push("static.doubleclick.net".into());
+        engine.update_from_config(&cfg);
+        assert_eq!(engine.classify_host("static.doubleclick.net"), FilterDecision::Block(EventKind::Custom));
+    }
 
     #[test]
     fn blocks_google_and_allows_youtube_video() {

@@ -45,14 +45,17 @@
 
   function injectOtaCss(cssText) {
     if (!cssText || typeof cssText !== "string") return;
+    // Strip honeypot selectors (#player-ads, #masthead-ad) even from cached OTA payloads.
+    const safeCss = cssText.replace(/(^|,)\s*#(?:player-ads|masthead-ad)\b(?=\s*,|\s*\{)/gi, "");
     const apply = () => {
+      if (document.documentElement?.getAttribute("data-nullad-enabled") !== "true") return;
       let el = document.getElementById("nullad-ota-css");
       if (!el) {
         el = document.createElement("style");
         el.id = "nullad-ota-css";
         (document.head || document.documentElement).appendChild(el);
       }
-      if (el.textContent !== cssText) el.textContent = cssText;
+      if (el.textContent !== safeCss) el.textContent = safeCss;
     };
     if (document.documentElement) apply();
     else document.addEventListener("DOMContentLoaded", apply, { once: true });
@@ -60,10 +63,19 @@
 
   function pushConfig(cfg) {
     const payload = cfg || DEFAULTS;
+    const pageEnabled = payload.enabled !== false &&
+      (location.hostname === "open.spotify.com" ? payload.spotifyEnabled !== false : payload.youtubeEnabled !== false);
+    const applyAppearance = () => {
+      document.documentElement.setAttribute("data-nullad-enabled", String(pageEnabled));
+      if (pageEnabled && payload.otaConfig && payload.otaConfig.cosmeticCss) {
+        injectOtaCss(payload.otaConfig.cosmeticCss);
+      } else {
+        document.getElementById("nullad-ota-css")?.remove();
+      }
+    };
+    if (document.documentElement) applyAppearance();
+    else document.addEventListener("DOMContentLoaded", applyAppearance, { once: true });
     window.postMessage({ type: "NULLAD_CONFIG", payload }, "*");
-    if (payload.enabled !== false && payload.otaConfig && payload.otaConfig.cosmeticCss) {
-      injectOtaCss(payload.otaConfig.cosmeticCss);
-    }
   }
 
   safeStorageGet(DEFAULTS, (res) => {

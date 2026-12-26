@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NullAd Companion",
-  "version": "1.7.2",
+  "version": "1.7.6",
   "author": "Tran Thanh Dat",
   "description": "Chặn quảng cáo Google Ads, YouTube & Spotify Web + Phụ đề MV + Nhận diện nhạc (Song Finder) — by Tran Thanh Dat.",
   "permissions": [
@@ -12,6 +12,7 @@
   ],
   "host_permissions": [
     "*://*.youtube.com/*",
+    "*://*.youtube-nocookie.com/*",
     "*://open.spotify.com/*",
     "*://*.doubleclick.net/*",
     "*://*.googlesyndication.com/*",
@@ -38,6 +39,7 @@
     {
       "matches": [
         "*://*.youtube.com/*",
+        "*://*.youtube-nocookie.com/*",
         "*://open.spotify.com/*"
       ],
       "js": [
@@ -62,7 +64,8 @@
     },
     {
       "matches": [
-        "*://*.youtube.com/*"
+        "*://*.youtube.com/*",
+        "*://*.youtube-nocookie.com/*"
       ],
       "js": [
         "youtube_main.js"

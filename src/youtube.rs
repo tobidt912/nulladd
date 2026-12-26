@@ -35,16 +35,15 @@ const AD_RENDERER_KEYS: &[&str] = &[
 
 const AD_PROP_KEYS: &[&str] = &[
     "adPlacements",
-    "playerAds",
     "adSlots",
-    "adBreakHeartbeatParams",
-    "adBreakParams",
-    "adNextParams",
-    "adThrottlingParams",
-    "adLoggingData",
 ];
 
-const COSMETIC_CSS: &str = "ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-sparkles-web-renderer,ytd-promoted-sparkles-text-search-renderer,ytd-promoted-video-renderer,ytd-compact-promoted-video-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,ytd-companion-slot-renderer,ytd-action-companion-ad-renderer,ytd-display-ad-renderer,ytd-video-masthead-ad-v3-renderer,ytd-player-legacy-desktop-watch-ads-renderer,ytd-ads-engagement-panel-content-renderer,ytd-engagement-panel-section-list-renderer[target-id='engagement-panel-ads'],#player-ads,#masthead-ad,#offer-module,.ytp-ad-overlay-container,.ytp-ad-text-overlay,.ytp-ad-module,.ytp-ad-player-overlay-layout,.ytp-ad-action-interstitial{display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;overflow:hidden!important;}";
+const PLAYBACK_METADATA_KEYS: &[&str] = &[
+    "playerAds", "adBreakHeartbeatParams", "adBreakParams", "adNextParams",
+    "adThrottlingParams", "adLoggingData",
+];
+
+const COSMETIC_CSS: &str = "html:not([data-nullad-enabled='false']) :is(ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,ytd-promoted-sparkles-web-renderer,ytd-promoted-sparkles-text-search-renderer,ytd-promoted-video-renderer,ytd-compact-promoted-video-renderer,ytd-banner-promo-renderer,ytd-statement-banner-renderer,ytd-companion-slot-renderer,ytd-action-companion-ad-renderer,ytd-display-ad-renderer,ytd-video-masthead-ad-v3-renderer,ytd-player-legacy-desktop-watch-ads-renderer,ytd-ads-engagement-panel-content-renderer,ytd-engagement-panel-section-list-renderer[target-id='engagement-panel-ads'],#offer-module,.ytp-ad-overlay-container,.ytp-ad-text-overlay,.ytp-ad-module,.ytp-ad-player-overlay-layout,.ytp-ad-action-interstitial){display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;overflow:hidden!important;}";
 
 pub fn decompress_body(body: &[u8], content_encoding: Option<&str>) -> Option<Vec<u8>> {
     let enc = content_encoding
@@ -203,8 +202,11 @@ fn strip_ad_nodes(val: &mut Value) -> usize {
                     removed += count;
                 }
             }
-            for child in map.values_mut() {
-                removed += strip_ad_nodes(child);
+            for (key, child) in map.iter_mut() {
+                // A server error is not an ad slot; preserving it avoids an empty player.
+                if key != "playabilityStatus" && !PLAYBACK_METADATA_KEYS.contains(&key.as_str()) {
+                    removed += strip_ad_nodes(child);
+                }
             }
         }
         Value::Array(arr) => {
@@ -250,8 +252,10 @@ pub fn scrub_html(raw: &[u8]) -> Option<(Vec<u8>, usize)> {
         .map(|n| format!(r#" nonce="{n}""#))
         .unwrap_or_default();
 
+    // Share one runtime with the extension; its global guard prevents duplicate hooks/watchdogs.
+    let runtime = include_str!("../extension/youtube_main.js");
     let guard_block = format!(
-        r#"<style{nonce_attr}>{COSMETIC_CSS}</style><script{nonce_attr}>(function(){{if(window.__nulladYt)return;window.__nulladYt=1;const K=new Set(["adPlacements","playerAds","adSlots","adBreakHeartbeatParams","adBreakParams","adNextParams","adPlacementRenderer","adSlotRenderer","adInfoRenderer","adsEngagementPanelContentRenderer","promotedSparklesWebRenderer","promotedSparklesTextSearchRenderer","promotedVideoRenderer","compactPromotedVideoRenderer","bannerPromoRenderer","inFeedAdLayoutRenderer","actionCompanionAdRenderer","displayAdRenderer","playerLegacyDesktopWatchAdsRenderer"]);function isAdObj(x){{if(!x||typeof x!=="object")return false;for(const k of Object.keys(x)){{if(K.has(k))return true;}}if(x.engagementPanelSectionListRenderer&&x.engagementPanelSectionListRenderer.targetId==="engagement-panel-ads")return true;if(x.richItemRenderer&&x.richItemRenderer.content&&Object.keys(x.richItemRenderer.content).some(k=>K.has(k)))return true;return false;}}function clean(o){{if(!o||typeof o!=="object")return o;if(Array.isArray(o))return o.filter(x=>!isAdObj(x)).map(clean);for(const k of Object.keys(o)){{if(K.has(k))delete o[k];else o[k]=clean(o[k]);}}return o;}}for(const prop of ["ytInitialPlayerResponse","ytInitialData"]){{let v=window[prop];if(v)clean(v);try{{Object.defineProperty(window,prop,{{configurable:true,get(){{return v;}},set(nv){{v=clean(nv);}}}});}}catch{{}}}}const _jp=JSON.parse;JSON.parse=function(){{const r=_jp.apply(this,arguments);if(r&&typeof r==="object"&&(r.adPlacements||r.playerAds||r.adSlots||r.engagementPanels))clean(r);return r;}};const _f=window.fetch;window.fetch=async function(i,init){{const u=typeof i==="string"?i:(i&&i.url)||"";if(u.includes("/pagead/")||u.includes("/api/stats/ads")||u.includes("/ptracking")||u.includes("/get_midroll_info"))return new Response("",{{status:204}});const r=await _f.apply(this,arguments);if(u.includes("/youtubei/v1/player")||u.includes("/youtubei/v1/next")||u.includes("/youtubei/v1/browse")||u.includes("/youtubei/v1/search")||u.includes("/youtubei/v1/get_watch")){{try{{const ct=(r.headers.get("content-type")||"").toLowerCase();if(ct.includes("json")){{const d=clean(await r.clone().json());const h=new Headers(r.headers);h.delete("content-length");return new Response(JSON.stringify(d),{{status:r.status,statusText:r.statusText,headers:h}});}}}}catch{{}}}}return r;}};let _muted=null;setInterval(()=>{{const mp=document.getElementById("movie_player");const v=document.querySelector("video.html5-main-video");const isAd=mp&&(mp.classList.contains("ad-showing")||mp.classList.contains("ad-interrupting"));if(isAd&&v){{if(_muted===null)_muted=v.muted;v.muted=true;try{{v.playbackRate=16;}}catch{{}}if(isFinite(v.duration)&&v.duration>0)v.currentTime=Math.max(0,v.duration-0.05);document.querySelectorAll(".ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button__text,button[id^='skip-button']").forEach(b=>b.click());}}else if(_muted!==null&&v){{v.muted=_muted;try{{if(v.playbackRate>2)v.playbackRate=1;}}catch{{}}_muted=null;}}document.querySelectorAll("ytd-ad-slot-renderer,#player-ads,ytd-companion-slot-renderer,ytd-ads-engagement-panel-content-renderer,ytd-engagement-panel-section-list-renderer[target-id='engagement-panel-ads'],ytd-enforcement-message-view-model").forEach(e=>{{const d=e.closest("tp-yt-paper-dialog");if(d)d.remove();else e.remove();}});}},250);}})();</script>"#
+        "<style{nonce_attr}>{COSMETIC_CSS}</style><script{nonce_attr}>{runtime}</script>"
     );
 
     if let Some(pos) = html.find("<head>") {
@@ -353,6 +357,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preserves_blocked_player_status_without_media() {
+        let original = serde_json::json!({
+            "videoDetails": {"videoId": "fixture"},
+            "adPlacements": [{"adPlacementRenderer": {}}],
+            "playabilityStatus": {
+                "status": "ERROR", "reason": "Turn off your ad blocker",
+                "errorScreen": {"playerErrorMessageRenderer": {"reason": "Ad blockers violate YouTube"}}
+            },
+            "enforcementMessageViewModel": {"title": "Ad blockers violate YouTube"}
+        });
+        let (out, _) = scrub_json(&serde_json::to_vec(&original).unwrap()).unwrap();
+        let cleaned: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(cleaned["playabilityStatus"], original["playabilityStatus"]);
+        assert_eq!(cleaned["enforcementMessageViewModel"], original["enforcementMessageViewModel"]);
+    }
+
+    #[test]
+    fn retains_player_bookkeeping_while_removing_ad_slots() {
+        let original = serde_json::json!({
+            "adPlacements": [{"adPlacementRenderer": {}}], "adSlots": [{"adSlotRenderer": {}}],
+            "playerAds": [{"playerLegacyDesktopWatchAdsRenderer": {"tracking": "keep"}}],
+            "adBreakHeartbeatParams": "keep-heartbeat",
+            "streamingData": {"formats": [{"url": "https://media.invalid/fixture"}]}
+        });
+        let (out, _) = scrub_json(&serde_json::to_vec(&original).unwrap()).unwrap();
+        let cleaned: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(cleaned["adBreakHeartbeatParams"], original["adBreakHeartbeatParams"]);
+        assert_eq!(cleaned["playerAds"], original["playerAds"]);
+        assert!(cleaned.get("adPlacements").is_none());
+        assert!(cleaned.get("adSlots").is_none());
+        assert_eq!(cleaned["streamingData"], original["streamingData"]);
+    }
+
+    #[test]
     fn scrubs_youtube_player_and_engagement_panel_ads() {
         let payload = br#"{
             "videoDetails": {"videoId": "abc123"},
@@ -365,10 +403,10 @@ mod tests {
             ]
         }"#;
         let (cleaned, count) = scrub_json(payload).expect("should scrub");
-        assert!(count >= 5);
+        assert!(count >= 4);
         let parsed: Value = serde_json::from_slice(&cleaned).unwrap();
         assert!(parsed.get("adPlacements").is_none());
-        assert!(parsed.get("playerAds").is_none());
+        assert_eq!(parsed["playerAds"][0], serde_json::json!({"playerLegacyDesktopWatchAdsRenderer": {}}));
         assert!(parsed.get("adSlots").is_none());
         assert_eq!(parsed["engagementPanels"].as_array().unwrap().len(), 1);
         assert_eq!(parsed["videoDetails"]["videoId"], "abc123");
@@ -381,7 +419,8 @@ mod tests {
         assert_eq!(count, 1);
         let s = String::from_utf8(out).unwrap();
         assert!(s.contains(r#"<style nonce="XYZ_123">"#));
-        assert!(s.contains(r#"<script nonce="XYZ_123">(function()"#));
+        assert!(s.contains(r#"<script nonce="XYZ_123">"#));
+        assert!(s.contains("window.__nulladYtExt"));
         assert!(!s.contains(r#""adPlacements":[{"x":1}]"#));
     }
 }

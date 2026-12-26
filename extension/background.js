@@ -14,28 +14,140 @@ function storageSet(obj) {
   });
 }
 
-async function applyDynamicRules(rulesArray) {
-  if (!chrome.declarativeNetRequest || !Array.isArray(rulesArray)) return 0;
-  try {
-    const existing = await chrome.declarativeNetRequest.getDynamicRules();
-    const removeIds = existing.map((r) => r.id);
-    const validRules = rulesArray.filter(
+const YT_INITIATOR_DOMAINS = [
+  "youtube.com",
+  "www.youtube.com",
+  "m.youtube.com",
+  "music.youtube.com",
+  "youtu.be",
+  "youtube-nocookie.com",
+];
+
+function sanitizeOtaRules(rulesArray) {
+  const input = Array.isArray(rulesArray) ? rulesArray : [];
+  const out = [];
+
+  const mustExcludeOnYt = (urlFilter) => {
+    const u = String(urlFilter || "").toLowerCase();
+    // Never hard-block these on YouTube via DNR: ERR_BLOCKED_BY_CLIENT is detectable by anti-adblock.
+    // Player payloads and visible ad slots are handled by the page runtime.
+    return (
+      u.includes("doubleclick.net") ||
+      u.includes("googlesyndication.com") ||
+      u.includes("googleadservices.com") ||
+      u.includes("imasdk.googleapis.com") ||
+      u.includes("2mdn.net") ||
+      u.includes("google-analytics.com") ||
+      u.includes("analytics.google.com") ||
+      u.includes("googletagservices.com") ||
+      u.includes("googletagmanager.com") ||
+      u.includes("fundingchoicesmessages.google.com") ||
+      u.includes("adservice.google.") ||
+      u.includes("ads.youtube.com") ||
+      u.includes("youtube.com/pagead") ||
+      u.includes("youtube.com/ptracking") ||
+      u.includes("youtube.com/api/stats/ads") ||
+      u.includes("youtube.com/get_midroll_info") ||
+      u.includes("youtube.com/get_ad_break") ||
+      u.includes("youtube.com/pcs/activeview") ||
+      u.includes("/pagead/") ||
+      u.includes("/ptracking") ||
+      u.includes("/api/stats/ads") ||
+      u.includes("/get_midroll_info") ||
+      u.includes("/get_ad_break")
+    );
+  };
+
+  for (const r of input) {
+    if (!r || typeof r !== "object") continue;
+    const copy = JSON.parse(JSON.stringify(r));
+    if (!copy.condition || typeof copy.condition !== "object") copy.condition = {};
+    // fetch() is classified as xmlhttprequest by DNR. Repair cached/older OTA payloads too.
+    if (Array.isArray(copy.condition.resourceTypes)) {
+      copy.condition.resourceTypes = [...new Set(
+        copy.condition.resourceTypes.map((type) => type === "fetch" ? "xmlhttprequest" : type)
+      )];
+    }
+
+    if (copy.action && copy.action.type === "block" && mustExcludeOnYt(copy.condition.urlFilter)) {
+      const ex = Array.isArray(copy.condition.excludedInitiatorDomains)
+        ? copy.condition.excludedInitiatorDomains.slice()
+        : [];
+      for (const d of YT_INITIATOR_DOMAINS) {
+        if (!ex.includes(d)) ex.push(d);
+      }
+      copy.condition.excludedInitiatorDomains = ex;
+    }
+    out.push(copy);
+  }
+
+  // Ensure bait endpoints are explicitly allowed (prevents detectable ERR_BLOCKED_BY_CLIENT).
+  const hasAllow = (needle) =>
+    out.some(
       (r) =>
         r &&
-        typeof r.id === "number" &&
-        r.id >= 1000 &&
         r.action &&
-        r.condition &&
+        r.action.type === "allow" &&
+        String(r.condition && r.condition.urlFilter || "").includes(needle)
+    );
+
+  if (!hasAllow("static.doubleclick.net/instream/ad_status.js")) {
+    out.push({
+      id: 1101,
+      priority: 2,
+      action: { type: "allow" },
+      condition: {
+        urlFilter: "||static.doubleclick.net/instream/ad_status.js",
+        resourceTypes: ["script", "xmlhttprequest", "other"],
+        initiatorDomains: YT_INITIATOR_DOMAINS,
+      },
+    });
+  }
+  if (!hasAllow("googleadservices.com/pagead/id")) {
+    out.push({
+      id: 1102,
+      priority: 2,
+      action: { type: "allow" },
+      condition: {
+        urlFilter: "||googleadservices.com/pagead/id",
+        resourceTypes: ["script", "xmlhttprequest", "image", "other"],
+        initiatorDomains: YT_INITIATOR_DOMAINS,
+      },
+    });
+  }
+
+  return out;
+}
+
+let ruleUpdateQueue = Promise.resolve();
+function applyDynamicRules(rulesArray) {
+  const update = ruleUpdateQueue.catch(() => {}).then(async () => {
+    if (!chrome.declarativeNetRequest || !Array.isArray(rulesArray)) {
+      throw new Error("DNR API hoặc dữ liệu luật không hợp lệ.");
+    }
+    const sanitized = sanitizeOtaRules(rulesArray);
+    const existing = await chrome.declarativeNetRequest.getDynamicRules();
+    const { enabled } = await storageGet({ enabled: true });
+    const validRules = enabled === false ? [] : sanitized.filter(
+      (r) => r && Number.isInteger(r.id) && r.id >= 1000 && r.action && r.condition &&
         typeof r.condition.urlFilter === "string"
     );
     await chrome.declarativeNetRequest.updateDynamicRules({
-      removeRuleIds: removeIds,
-      addRules: validRules,
+      removeRuleIds: existing.map(r => r.id), addRules: validRules,
     });
     return validRules.length;
-  } catch (_) {
-    return 0;
-  }
+  });
+  ruleUpdateQueue = update;
+  return update;
+}
+
+async function reconcileRuleState() {
+  const state = await storageGet({ enabled: true, otaRules: [] });
+  await chrome.declarativeNetRequest.updateEnabledRulesets(state.enabled === false
+    ? { disableRulesetIds: ["nullad_core_rules"] }
+    : { enableRulesetIds: ["nullad_core_rules"] });
+  const count = await applyDynamicRules(state.otaRules);
+  await storageSet({ otaRuleCount: count });
 }
 
 async function syncOTA(force = false) {
@@ -56,32 +168,19 @@ async function syncOTA(force = false) {
       fetch(`${OTA_BASE}/config.json?t=${stamp}`, { cache: "no-store" }),
       fetch(`${OTA_BASE}/rules.json?t=${stamp}`, { cache: "no-store" }),
     ]);
-
-    let nextVersion = state.otaVersion;
-    let nextRuleCount = state.otaRuleCount;
-    const toSave = { otaLastSync: now };
-
-    if (cfgResp.ok) {
-      const cfg = await cfgResp.json();
-      if (cfg && typeof cfg === "object") {
-        toSave.otaConfig = cfg;
-        if (cfg.version) nextVersion = String(cfg.version);
-      }
+    if (!cfgResp.ok || !rulesResp.ok) {
+      throw new Error(`OTA HTTP config=${cfgResp.status}, rules=${rulesResp.status}`);
+    }
+    const [cfg, rJson] = await Promise.all([cfgResp.json(), rulesResp.json()]);
+    if (!cfg || typeof cfg !== "object" || Array.isArray(cfg) || !rJson || !Array.isArray(rJson.rules)) {
+      throw new Error("Dữ liệu OTA không hợp lệ.");
     }
 
-    if (rulesResp.ok) {
-      const rJson = await rulesResp.json();
-      if (rJson && Array.isArray(rJson.rules)) {
-        nextRuleCount = await applyDynamicRules(rJson.rules);
-        toSave.otaRuleCount = nextRuleCount;
-        if (rJson.version && nextVersion === "builtin") {
-          nextVersion = String(rJson.version);
-        }
-      }
-    }
-
-    toSave.otaVersion = nextVersion;
-    await storageSet(toSave);
+    const nextRuleCount = await applyDynamicRules(rJson.rules);
+    const nextVersion = String(cfg.version || rJson.version || state.otaVersion);
+    await storageSet({
+      otaLastSync: now, otaConfig: cfg, otaRules: rJson.rules, otaRuleCount: nextRuleCount, otaVersion: nextVersion,
+    });
     return { ok: true, skipped: false, version: nextVersion, rules: nextRuleCount };
   } catch (err) {
     return { ok: false, error: String(err), version: state.otaVersion, rules: state.otaRuleCount };
@@ -497,12 +596,20 @@ async function recognizeSong(msg) {
   return res;
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  syncOTA(true);
-});
+async function initializeRules(force) {
+  try {
+    await reconcileRuleState();
+    await syncOTA(force);
+  } catch (err) {
+    console.warn("NullAd rule initialization failed:", String(err));
+  }
+}
 
-chrome.runtime.onStartup.addListener(() => {
-  syncOTA(false);
+chrome.runtime.onInstalled.addListener(() => initializeRules(true));
+chrome.runtime.onStartup.addListener(() => initializeRules(false));
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || !changes.enabled) return;
+  return reconcileRuleState().catch(err => console.warn("NullAd rules:", String(err)));
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
